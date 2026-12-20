@@ -27,8 +27,10 @@ const ROUTES = [
   ["POST", "/push/unsubscribe"],
 ];
 
-function setup({ subscribeConfig = {}, configOverrides = {}, maxSubscriptions, settings = {} } = {}) {
+/** `prepare(userDir)` runs before the nodes start, for example to place a store file. */
+function setup({ subscribeConfig = {}, configOverrides = {}, maxSubscriptions, settings = {}, prepare } = {}) {
   const userDir = fs.mkdtempSync(path.join(os.tmpdir(), "web-push-user-"));
+  prepare?.(userDir);
   const nodes = {};
   const { RED, registeredTypes, typeOptions } = createFakeRed({ nodes, settings: { userDir, ...settings } });
   registerConfigNode(RED);
@@ -66,6 +68,14 @@ function subscribe(RED, extra = {}, headers) {
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+/** Waits until the node has shown the state of its store after a start or a request. */
+async function storeSettled(configNode) {
+  await configNode.store.count().catch(() => undefined);
+  await settle();
+}
+
+const storeFile = (userDir) => path.join(userDir, "web-push", "cfg-1.json");
 
 test("serves the web app with the public key and escaped title", async () => {
   const { RED, keys } = setup();
@@ -117,6 +127,127 @@ test("stores a subscription posted by the app and emits an event", async () => {
   assert.equal(removed.statusCode, 200);
   assert.equal(node.sent[2].topic, "unsubscribed");
   assert.equal(await configNode.store.count(), 0);
+});
+
+test("a refresh keeps the device name, and the event carries it", async () => {
+  const { RED, node, configNode } = setup();
+  const subscription = createSubscription();
+  const appUrl = "https://nodered.example/push/";
+  assert.equal((await post(RED, "subscribe", { subscription, name: "Tablet", appUrl })).statusCode, 201);
+
+  // What the page sends on every later visit: no name.
+  assert.equal((await post(RED, "subscribe", { subscription, appUrl })).statusCode, 200);
+  assert.equal(node.sent[1].topic, "updated");
+  assert.deepEqual(node.sent[1].payload, { name: "Tablet", endpointHost: "fcm.googleapis.com" });
+  assert.deepEqual(node.sent[1].subscription, { ...subscription, name: "Tablet", appUrl });
+  assert.equal((await configNode.store.get(subscription.endpoint)).name, "Tablet");
+
+  // What the service worker sends when the browser renews the subscription.
+  const renewed = createSubscription("web.push.apple.com");
+  assert.equal((await post(RED, "subscribe", { subscription: renewed, replaces: subscription.endpoint })).statusCode, 200);
+  assert.deepEqual(node.sent[2].payload, { name: "Tablet", endpointHost: "web.push.apple.com" });
+  assert.deepEqual(node.sent[2].subscription, { ...renewed, name: "Tablet", appUrl });
+  assert.deepEqual(
+    (await configNode.store.list()).map(({ endpoint, name }) => ({ endpoint, name })),
+    [{ endpoint: renewed.endpoint, name: "Tablet" }],
+  );
+
+  // A name that the request brings replaces the stored one; an empty one does not.
+  assert.equal((await post(RED, "subscribe", { subscription: renewed, name: "Kitchen" })).statusCode, 200);
+  assert.equal(node.sent[3].payload.name, "Kitchen");
+  assert.equal((await post(RED, "subscribe", { subscription: renewed, name: "   " })).statusCode, 200);
+  assert.equal(node.sent[4].payload.name, "Kitchen");
+  assert.equal((await configNode.store.get(renewed.endpoint)).name, "Kitchen");
+
+  // A device without a name stays without one.
+  const nameless = createSubscription();
+  await post(RED, "subscribe", { subscription: nameless });
+  await post(RED, "subscribe", { subscription: nameless });
+  assert.deepEqual(node.sent[6].payload, { name: undefined, endpointHost: "fcm.googleapis.com" });
+  assert.deepEqual(node.sent[6].subscription, nameless);
+});
+
+test("a store that cannot be read is reported once and works again when the cause is gone", async () => {
+  // A folder in the place of the store file.
+  const { RED, node, configNode, userDir } = setup({ prepare: (dir) => fs.mkdirSync(storeFile(dir), { recursive: true }) });
+  await storeSettled(configNode);
+  assert.deepEqual(node.statusCalls.at(-1), { fill: "red", shape: "ring", text: "store error" });
+  assert.equal(node.errors.length, 1);
+  assert.match(node.errors[0], /^subscription store: EISDIR: /);
+
+  // Every request fails the same way; the log names the cause only once.
+  const subscription = createSubscription();
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const refused = await post(RED, "subscribe", { subscription });
+    assert.equal(refused.statusCode, 500);
+    assert.deepEqual(refused.body, { error: "subscription could not be stored" });
+  }
+  const failedUnsubscribe = await post(RED, "unsubscribe", { endpoint: subscription.endpoint });
+  assert.equal(failedUnsubscribe.statusCode, 500);
+  assert.deepEqual(failedUnsubscribe.body, { error: "unsubscribe failed" });
+  assert.equal(node.errors.length, 1);
+  assert.equal(node.sent.length, 0);
+  assert.deepEqual(node.statusCalls.at(-1), { fill: "red", shape: "ring", text: "store error" });
+
+  // No restart and no deploy is needed once the cause is gone.
+  fs.rmdirSync(storeFile(userDir));
+  assert.equal((await post(RED, "subscribe", { subscription })).statusCode, 201);
+  await storeSettled(configNode);
+  assert.deepEqual(node.statusCalls.at(-1), { fill: "green", shape: "dot", text: "1 subscribed" });
+  assert.equal(node.errors.length, 1);
+});
+
+test("a store that cannot be written is reported, and again after it worked in between", async () => {
+  const { RED, node, configNode, userDir } = setup();
+  await storeSettled(configNode);
+  const folder = path.dirname(storeFile(userDir));
+
+  // A file in the place of the store folder: nothing can be written below it.
+  fs.writeFileSync(folder, "in the way");
+  const first = createSubscription();
+  assert.equal((await post(RED, "subscribe", { subscription: first })).statusCode, 500);
+  assert.equal((await post(RED, "subscribe", { subscription: first })).statusCode, 500);
+  assert.equal(node.errors.length, 1);
+  assert.match(node.errors[0], /^subscription store: E[A-Z]+: .*mkdir/);
+  assert.deepEqual(node.statusCalls.at(-1), { fill: "red", shape: "ring", text: "store error" });
+
+  fs.rmSync(folder);
+  // The store kept the entry of the failed attempts in memory, so this one counts as a refresh.
+  assert.equal((await post(RED, "subscribe", { subscription: first })).statusCode, 200);
+  await storeSettled(configNode);
+  assert.deepEqual(node.statusCalls.at(-1), { fill: "green", shape: "dot", text: "1 subscribed" });
+  assert.equal(JSON.parse(fs.readFileSync(storeFile(userDir), "utf8")).subscriptions.length, 1);
+
+  // The same cause after a working phase is news again.
+  fs.rmSync(folder, { recursive: true });
+  fs.writeFileSync(folder, "in the way");
+  assert.equal((await post(RED, "subscribe", { subscription: createSubscription() })).statusCode, 500);
+  assert.equal(node.errors.length, 2);
+  assert.equal(node.errors[1], node.errors[0]);
+});
+
+test("a store file that is no store is set aside, and devices can subscribe again", async () => {
+  const content = '{"version":1,"subscriptions":[{"endpoint":"https://fcm.googleapis.com/fcm/send/cut-off';
+  const { RED, node, configNode, userDir } = setup({
+    prepare(dir) {
+      fs.mkdirSync(path.dirname(storeFile(dir)), { recursive: true });
+      fs.writeFileSync(storeFile(dir), content);
+    },
+  });
+  await storeSettled(configNode);
+
+  assert.deepEqual(node.statusCalls.at(-1), { fill: "green", shape: "dot", text: "0 subscribed" });
+  assert.deepEqual(node.errors, []);
+  assert.equal(configNode.warnings.length, 1);
+  assert.match(configNode.warnings[0], /^subscription store cfg-1\.json was not readable as a store and was moved to cfg-1\.json\.broken-\d{8}T\d{9}Z; /);
+  assert.equal(configNode.warnings[0].includes("cut-off"), false);
+
+  const [aside] = fs.readdirSync(path.dirname(storeFile(userDir)));
+  assert.match(aside, /^cfg-1\.json\.broken-\d{8}T\d{9}Z$/);
+  assert.equal(fs.readFileSync(path.join(path.dirname(storeFile(userDir)), aside), "utf8"), content);
+
+  assert.equal((await subscribe(RED)).statusCode, 201);
+  assert.equal(JSON.parse(fs.readFileSync(storeFile(userDir), "utf8")).subscriptions.length, 1);
 });
 
 test("rejects invalid, oversized and unknown-host subscriptions", async () => {

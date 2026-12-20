@@ -39,6 +39,19 @@ test("invalid payloads fail with a clear message", () => {
   assert.throws(() => buildNotification({ title: "x", badge: -1 }), /badge/);
   assert.throws(() => buildNotification({ title: "x", dir: "up" }), /dir/);
   assert.throws(() => buildNotification({ title: { a: 1 } }), /title must be a string/);
+
+  // Data that cannot be written as JSON, without repeating a foreign error text.
+  const cyclic = { id: 1 };
+  cyclic.self = cyclic;
+  const failing = { toJSON() { throw new Error("text of a foreign error"); } };
+  for (const data of [cyclic, { count: 10n }, failing]) {
+    assert.throws(() => buildNotification({ title: "x", data }), (error) => {
+      assert.ok(error instanceof NotificationError);
+      assert.equal(error.message, "notification data must be a JSON value");
+      return true;
+    });
+  }
+  assert.deepEqual(buildNotification({ title: "x", data: null }), { title: "x", data: null });
 });
 
 test("serializes declarative web push only when a click URL exists", () => {
@@ -49,6 +62,27 @@ test("serializes declarative web push only when a click URL exists", () => {
     { web_push: 8030, notification: { title: "T", body: "Body", navigate: "https://nodered.example/web-push/" } },
   );
   assert.equal(notification.navigate, undefined, "the shared notification object stays unchanged");
+});
+
+test("the badge count is sent inside the notification and next to it", () => {
+  // Safari 18.4 to 18.6 read "app_badge" inside "notification", Safari 26 next to it.
+  const withBadge = buildNotification({ title: "T", badge: 3 });
+  assert.deepEqual(JSON.parse(serializeForSubscription(withBadge, { appUrl: "https://nodered.example/web-push/" })), {
+    web_push: 8030,
+    notification: { title: "T", app_badge: "3", navigate: "https://nodered.example/web-push/" },
+    app_badge: "3",
+  });
+  // Without a click URL the service worker shows the message and sets the badge.
+  assert.deepEqual(JSON.parse(serializeForSubscription(withBadge, {})), {
+    notification: { title: "T", app_badge: "3" },
+    app_badge: "3",
+  });
+  // Zero clears the badge, so it has to be sent as well.
+  assert.deepEqual(JSON.parse(serializeForSubscription(buildNotification({ title: "T", badge: "0" }), {})), {
+    notification: { title: "T", app_badge: "0" },
+    app_badge: "0",
+  });
+  assert.equal(withBadge.navigate, undefined, "the shared notification object stays unchanged");
 });
 
 test("rejects payloads above the size limit", () => {

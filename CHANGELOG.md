@@ -1,6 +1,54 @@
 # Changelog
 
-## 0.2.0 (unreleased)
+## 0.3.0 (unreleased)
+
+Fixes errors that a review of version 0.1.0 found. Existing subscriptions, keys
+and flows keep working. Flows that compare the status text of the send node or
+the `error` texts in `msg.webPush` have to be adapted, see *Changed*.
+
+### Fixed
+
+- The device name was lost as soon as a device opened the page again, and when
+  its browser renewed the subscription. The store now keeps what such a
+  refresh or replacement does not bring, and the `updated` message carries the
+  stored name. A name that is already lost comes back when the device disables
+  notifications on the page and enables them again with the name entered.
+- The badge count (`badge`) had no effect in Safari 26 and later. It is now
+  sent as `app_badge` next to `notification`, where these versions read it, and
+  still inside it for Safari 18.4 to 18.6. The service worker reads both.
+- Chrome Beta, Dev and Canary could not subscribe. Their push service
+  `jmt17.google.com` is now on the allowlist, by its exact name only.
+- VAPID keys pasted with `=` padding or white space passed the check of the
+  config node, but every send failed. Such keys are now cleaned.
+- A subscription file that could not be parsed blocked the subscribe and the
+  send node until Node-RED was restarted. Such a file is now renamed to
+  `<config-node-id>.json.broken-<time>` with a warning in the log, and the
+  store starts empty. Any other read error is tried again on the next call.
+
+### Changed
+
+- `web-push send`: the status shows the result of the last message with its
+  day and time, such as `sent 2 at 20 Dec 14:32:05`, instead of totals since
+  the last deploy. A single failure no longer leaves the node yellow.
+- `web-push send`: failures on this machine are no longer reported as
+  `push service not reachable`. `msg.webPush` names them
+  (`push message could not be prepared`, `web-push library could not be loaded`,
+  `subscription store could not be read`), and the Node-RED log gives the
+  cause, with key material and endpoints replaced by `[redacted]`. Network
+  errors carry their code, such as `push service not reachable (ENOTFOUND)`.
+- `web-push config`: the public and the private key have to come from the same
+  pair, and the subject has to be a valid URL. Before, such a configuration
+  counted as valid and every send failed.
+- Subscriptions whose `p256dh` key is no point on the P-256 curve are refused
+  when a device subscribes. A stored entry of that kind is named in
+  `msg.webPush.results` and in the log.
+- `web-push subscribe`: a failure of the subscription file is written to the
+  log with its cause, once per cause. The node works again without a deploy
+  when the cause is gone.
+- `web-push config`: **Generate VAPID keys** asks before it replaces keys that
+  are already entered.
+
+## 0.2.0 (2026-12-20, not published to npm)
 
 Secures the subscription page. Existing subscriptions and flows keep working;
 the new settings start with their defaults.

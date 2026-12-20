@@ -5,6 +5,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 
+const { KNOWN_PUSH_SERVICE_HOSTS, KNOWN_PUSH_SERVICE_SUFFIXES } = require("../lib/subscriptions");
+
 const rootDir = path.resolve(__dirname, "..");
 const packageJson = JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf8"));
 const packageLock = JSON.parse(fs.readFileSync(path.join(rootDir, "package-lock.json"), "utf8"));
@@ -66,4 +68,17 @@ test("README documents every node type and the npm package", () => {
   for (const type of expectedTypes) {
     assert.ok(readme.includes(type), type);
   }
+});
+
+test("README names every push service on the allowlist", () => {
+  const readme = fs.readFileSync(path.join(rootDir, "README.md"), "utf8");
+  for (const host of [...KNOWN_PUSH_SERVICE_SUFFIXES, ...KNOWN_PUSH_SERVICE_HOSTS]) {
+    assert.ok(readme.includes(`\`${host}\``) || readme.includes(`\`*.${host}\``), host);
+  }
+});
+
+test("the changelog has a section for the package version", () => {
+  const changelog = fs.readFileSync(path.join(rootDir, "CHANGELOG.md"), "utf8");
+  const headings = changelog.match(/^## .*$/gm);
+  assert.ok(headings[0].startsWith(`## ${packageJson.version} `), headings[0]);
 });

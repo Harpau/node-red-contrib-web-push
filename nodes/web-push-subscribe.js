@@ -16,6 +16,7 @@ const {
   removeRoutes,
 } = require("../lib/http-routes");
 const { DEFAULT_MAX_NEW_PER_HOUR, MIN_CODE_LENGTH, RegistrationGuard } = require("../lib/registration-guard");
+const { describeStoreError } = require("../lib/subscription-store");
 const { SubscriptionError, endpointHost, normalizeSubscription } = require("../lib/subscriptions");
 
 const STATUS = Object.freeze({
@@ -108,19 +109,33 @@ module.exports = function registerWebPushSubscribeNode(RED) {
     const guard = new RegistrationGuard({ code: registrationCode, maxNewPerHour: node.maxNewPerHour });
     let lockTimer;
     let rateWarningQuietUntil = 0;
+    let reportedStoreError;
+
+    const reportStoreError = (error) => {
+      setStatus(STATUS.storeError);
+      // Every request runs into the same failure, so it is logged only once.
+      const text = describeStoreError(error);
+      if (text !== reportedStoreError) {
+        reportedStoreError = text;
+        node.error(`subscription store: ${text}`);
+      }
+    };
 
     const updateCountStatus = async () => {
+      let count;
+      try {
+        count = await store.count();
+      } catch (error) {
+        reportStoreError(error);
+        return;
+      }
+      reportedStoreError = undefined;
       if (guard.codeLockMs() > 0) {
         setStatus(STATUS.codeLocked);
         return;
       }
-      try {
-        const count = await store.count();
-        const suffix = guard.codeRequired ? ", code required" : "";
-        setStatus({ fill: "green", shape: "dot", text: `${count} subscribed${suffix}` });
-      } catch {
-        setStatus(STATUS.storeError);
-      }
+      const suffix = guard.codeRequired ? ", code required" : "";
+      setStatus({ fill: "green", shape: "dot", text: `${count} subscribed${suffix}` });
     };
 
     const noteRefusal = (refused) => {
@@ -202,6 +217,14 @@ module.exports = function registerWebPushSubscribeNode(RED) {
           if (result === "added") {
             guard.recordRegistration();
           }
+          // A refresh brings no device name. The store kept it, so the event
+          // carries it as well.
+          const stored = await store.get(subscription.endpoint);
+          for (const key of ["name", "appUrl"]) {
+            if (subscription[key] === undefined && typeof stored?.[key] === "string") {
+              subscription[key] = stored[key];
+            }
+          }
           res.status(result === "added" ? 201 : 200).json({ ok: true });
           node.send({
             topic: result === "added" ? "subscribed" : "updated",
@@ -217,7 +240,7 @@ module.exports = function registerWebPushSubscribeNode(RED) {
           } else if (error.message === "subscription limit reached") {
             sendJsonError(res, 507, error.message);
           } else {
-            node.warn(`web-push subscribe failed: ${error.message}`);
+            reportStoreError(error);
             sendJsonError(res, 500, "subscription could not be stored");
           }
         }
@@ -242,7 +265,12 @@ module.exports = function registerWebPushSubscribeNode(RED) {
           }
           updateCountStatus();
         } catch (error) {
-          sendJsonError(res, error.statusCode || 500, error.statusCode ? error.message : "unsubscribe failed");
+          if (error.statusCode) {
+            sendJsonError(res, error.statusCode, error.message);
+          } else {
+            reportStoreError(error);
+            sendJsonError(res, 500, "unsubscribe failed");
+          }
         }
       },
     };

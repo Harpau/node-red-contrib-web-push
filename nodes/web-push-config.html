@@ -5,7 +5,8 @@
     defaults: {
       name: { value: "" },
       subject: { value: "", required: true, validate: RED.validators.regex(/^(mailto:\S+@\S+|https:\/\/\S+)$/) },
-      publicKey: { value: "", required: true, validate: RED.validators.regex(/^[A-Za-z0-9_-]{80,100}$/) },
+      // Like the runtime, this accepts keys pasted with white space or the "=" padding of plain base64.
+      publicKey: { value: "", required: true, validate: RED.validators.regex(/^\s*[A-Za-z0-9_-]{80,100}={0,2}\s*$/) },
       maxSubscriptions: { value: 20, required: true, validate: RED.validators.number() },
       allowAnyEndpoint: { value: false }
     },
@@ -15,12 +16,15 @@
     oneditprepare: function() {
       const button = $("#web-push-config-generate");
       const message = $("#web-push-config-generate-message");
-      button.on("click", function() {
+      const publicKey = $("#node-config-input-publicKey");
+      const privateKey = $("#node-config-input-privateKey");
+
+      const generate = function() {
         button.prop("disabled", true);
         $.ajax({ url: "web-push/vapid-keys", type: "POST" })
           .done(function(keys) {
-            $("#node-config-input-publicKey").val(keys.publicKey).trigger("change");
-            $("#node-config-input-privateKey").val(keys.privateKey).trigger("change");
+            publicKey.val(keys.publicKey).trigger("change");
+            privateKey.val(keys.privateKey).trigger("change");
             message.text("New key pair generated. Deploy to store it. Existing subscriptions stop working with a new key.");
           })
           .fail(function() {
@@ -29,6 +33,40 @@
           .always(function() {
             button.prop("disabled", false);
           });
+      };
+
+      button.on("click", function() {
+        // A stored private key shows up as a placeholder, so any content counts.
+        if (!publicKey.val() && !privateKey.val()) {
+          generate();
+          return;
+        }
+        // New keys cut off every subscribed device, so ask before replacing a pair.
+        const notification = RED.notify(
+          "<p>Replace the existing VAPID keys?</p>"
+          + "<p>After the next deploy the subscriptions of all devices stop working, and every device has to subscribe again.</p>",
+          {
+            modal: true,
+            fixed: true,
+            type: "warning",
+            buttons: [
+              {
+                text: "Cancel",
+                click: function() {
+                  notification.close();
+                }
+              },
+              {
+                text: "Replace keys",
+                class: "primary",
+                click: function() {
+                  notification.close();
+                  generate();
+                }
+              }
+            ]
+          }
+        );
       });
     },
     label: function() {
@@ -81,7 +119,9 @@
     <dt>Public key / Private key <span class="property-type">string</span></dt>
     <dd>VAPID key pair in base64url. Use <b>Generate VAPID keys</b> once and deploy.
       The private key is stored as a Node-RED credential. Browsers bind each subscription to the
-      public key, so a new key pair invalidates all existing subscriptions.</dd>
+      public key, so a new key pair invalidates all existing subscriptions. The button therefore
+      asks before it replaces keys that are already there. Both keys have to come from the same
+      pair; otherwise the nodes show <code>invalid config</code> and the Node-RED log names the reason.</dd>
     <dt>Max. subscriptions <span class="property-type">number</span></dt>
     <dd>Upper limit for stored subscriptions. Default 20. Once it is reached, new devices are
       refused; devices that are already subscribed keep working. Set it close to the number of
@@ -91,5 +131,8 @@
       are accepted. This keeps crafted subscriptions from making Node-RED send requests to other hosts.</dd>
   </dl>
   <h3>Details</h3>
-  <p>Subscriptions are stored in <code>&lt;userDir&gt;/web-push/&lt;config-id&gt;.json</code>.</p>
+  <p>Subscriptions are stored in <code>&lt;userDir&gt;/web-push/&lt;config-id&gt;.json</code>.
+    If that file cannot be read as a subscription store, it is renamed to
+    <code>&lt;config-id&gt;.json.broken-&lt;time&gt;</code>, a warning is logged and the store starts
+    empty. The devices then have to subscribe again.</p>
 </script>

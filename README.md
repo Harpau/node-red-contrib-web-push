@@ -35,6 +35,7 @@ uses the push service of its vendor, and Node-RED sends the message there:
 | Browser | Push service |
 | --- | --- |
 | Chrome, Edge on Android, Samsung Internet, Opera | `fcm.googleapis.com` |
+| Chrome Beta, Dev and Canary | `jmt17.google.com` |
 | Firefox | `*.push.services.mozilla.com` |
 | Safari on macOS, iOS and iPadOS | `*.push.apple.com` |
 | Edge on Windows | `*.notify.windows.com` |
@@ -84,9 +85,12 @@ Shared configuration node:
 - **Subject**: `mailto:` address or `https:` URL that push services can use to
   contact you. Apple rejects `https://localhost`.
 - **Public key / Private key**: VAPID key pair (P-256, base64url). The editor
-  generates a pair with **Generate VAPID keys**. The private key is stored as a
-  Node-RED credential. Browsers bind each subscription to the public key, so a
-  new key pair invalidates all existing subscriptions.
+  generates a pair with **Generate VAPID keys** and asks before it replaces
+  keys that are already there. The private key is stored as a Node-RED
+  credential. Browsers bind each subscription to the public key, so a new key
+  pair invalidates all existing subscriptions. Both keys have to come from the
+  same pair: the nodes check that when they start and report
+  `invalid config` otherwise, with the reason in the Node-RED log.
 - **Max. subscriptions**: limit for the subscription store (default 20). Once
   it is reached, new devices are refused; devices that are already subscribed
   keep working.
@@ -97,7 +101,11 @@ Shared configuration node:
   for other standard push services, for example a self-hosted autopush.
 
 The config node keeps its subscriptions in
-`<userDir>/web-push/<config-node-id>.json` (file mode `0600`).
+`<userDir>/web-push/<config-node-id>.json` (file mode `0600`). If that file
+cannot be read as a subscription store, for example because a full disk cut it
+off, it is renamed to `<config-node-id>.json.broken-<time>` and the store
+starts empty. A warning in the Node-RED log says so, and the devices have to
+subscribe again.
 
 ### web push subscribe
 
@@ -116,7 +124,8 @@ the configured **Path** (default `/web-push`):
 
 **App title** sets the page title and the home screen name. **Language** sets
 the page texts (English or German). A device name entered on the page is stored
-with the subscription and shown in the send results.
+with the subscription and shown in the send results. It stays when the device
+opens the page again or when its browser renews the subscription.
 
 **Reg. code** is an optional registration code of at least 8 characters. When
 it is set, a new device has to enter it on the page before it can subscribe.
@@ -144,6 +153,11 @@ Output messages:
 - `msg.payload`: `{ name, endpointHost }`
 - `msg.subscription`: the stored subscription (for `subscribed`/`updated`), for
   flows that keep their own list
+
+The node status shows the number of stored subscriptions. `store error` means
+that the subscription file could not be read or written. The Node-RED log
+names the cause (`subscription store: ...`), and the node works again without
+a deploy as soon as the cause is gone.
 
 **Access:** without a registration code, anyone who can open the page can
 subscribe. See [Securing the subscription page](#securing-the-subscription-page).
@@ -193,12 +207,39 @@ Both outputs carry `msg.webPush`:
 
 The rest of `msg` passes through unchanged.
 
+The node status shows the result of the last message with its day and time,
+for example `sent 2 at 20 Dec 14:32:05` (green),
+`sent 1, failed 1 at 20 Dec 14:32:05` (yellow) or `failed 2 at 20 Dec 14:32:05`
+(red). The time is written like in the Node-RED log, so the lines that belong
+to a failure are easy to find there.
+
+The `error` of a result says where a notification failed:
+
+| `error` | Meaning |
+| --- | --- |
+| `push service answered HTTP <status>` | The push service refused the message. `404` and `410` mean that the subscription has expired. |
+| `push service not reachable (<code>)` | Node-RED could not connect to the push service. The code names the kind, such as `ENOTFOUND` (name not resolved) or `ECONNREFUSED`. |
+| `push service timed out` | The push service did not answer within 15 seconds. |
+| `push message could not be prepared` | The message could not be encrypted or signed on this machine. Nothing was sent. |
+| `web-push library could not be loaded` | The installation of this package is incomplete. Nothing was sent. |
+| `subscription ...` | The subscription itself is not valid, for example `subscription key p256dh is invalid`. Nothing was sent. |
+
+Failures on this machine are also written to the Node-RED log with their
+cause, for example `1 of 3 notifications failed before sending: ...`. Key
+material and endpoints in such a line are replaced by `[redacted]`. If the
+subscription file cannot be read, the message goes to output 2 with the error
+`subscription store could not be read`, and the log names the cause.
+
 ## Notification format
 
 The node sends the [Declarative Web Push](https://webkit.org/blog/16535/meet-declarative-web-push/)
 format (`{"web_push": 8030, "notification": {...}}`) when a click URL is known.
 Safari 18.4+ shows these messages without running the service worker. Other
 browsers pass the same JSON to the service worker of the subscribe app.
+
+The badge count is sent as `app_badge` in two places: inside `notification`,
+where Safari 18.4 to 18.6 read it, and next to it, where Safari 26 and later
+read it.
 
 ## Securing the subscription page
 

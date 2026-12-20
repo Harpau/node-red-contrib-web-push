@@ -26,9 +26,12 @@ function createSubscription(host = "fcm.googleapis.com", id = crypto.randomUUID(
 function createVapidKeys() {
   const ecdh = crypto.createECDH("prime256v1");
   ecdh.generateKeys();
+  // Node drops leading zero bytes of the private key; VAPID wants 32 bytes.
+  const privateBytes = ecdh.getPrivateKey();
+  const padded = Buffer.concat([Buffer.alloc(32 - privateBytes.length), privateBytes]);
   return {
     publicKey: ecdh.getPublicKey().toString("base64url"),
-    privateKey: ecdh.getPrivateKey().toString("base64url").padStart(43, "A"),
+    privateKey: padded.toString("base64url"),
   };
 }
 
