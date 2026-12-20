@@ -34,7 +34,7 @@ test("the private key stays a credential and is not a node property", async () =
 
   assert.deepEqual(node.problems, []);
   assert.equal(node.subject, "mailto:admin@example.invalid");
-  assert.equal(node.maxSubscriptions, 1000);
+  assert.equal(node.maxSubscriptions, 20);
   assert.equal(node.allowAnyEndpoint, false);
   assert.equal(node.getVapidDetails().privateKey, keys.privateKey);
   assert.equal(Object.values(node).some((value) => value === keys.privateKey), false);

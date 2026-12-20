@@ -1,5 +1,29 @@
 <script type="text/javascript">
 (function() {
+  const MIN_CODE_LENGTH = 8;
+  // Without the characters that are easily confused: i, l, o, 0 and 1.
+  const CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
+
+  function generateCode() {
+    const groups = [];
+    let group = "";
+    while (groups.length < 3) {
+      const bytes = new Uint8Array(16);
+      window.crypto.getRandomValues(bytes);
+      for (const byte of bytes) {
+        // 248 = 8 * 31: dropping the rest keeps every character equally likely.
+        if (byte < 248 && groups.length < 3) {
+          group += CODE_ALPHABET[byte % CODE_ALPHABET.length];
+          if (group.length === 4) {
+            groups.push(group);
+            group = "";
+          }
+        }
+      }
+    }
+    return groups.join("-");
+  }
+
   RED.nodes.registerType("web-push subscribe", {
     category: "network",
     color: "#E2D96E",
@@ -8,7 +32,11 @@
       config: { value: "", type: "web-push config", required: true },
       path: { value: "/web-push", required: true, validate: RED.validators.regex(/^\/?[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*\/?$/) },
       title: { value: "Node-RED" },
-      language: { value: "en" }
+      language: { value: "en" },
+      maxNewPerHour: { value: 10, validate: RED.validators.number(true) }
+    },
+    credentials: {
+      code: { type: "text" }
     },
     inputs: 0,
     outputs: 1,
@@ -17,7 +45,27 @@
     label: function() {
       return this.name || "web push " + (this.path || "subscribe");
     },
-    outputLabels: ["subscription events"]
+    outputLabels: ["subscription events"],
+    oneditprepare: function() {
+      const code = $("#node-input-code");
+      const warning = $("#web-push-subscribe-code-warning");
+      const checkCode = function() {
+        const length = String(code.val() || "").trim().length;
+        const tooShort = length > 0 && length < MIN_CODE_LENGTH;
+        code.toggleClass("input-error", tooShort);
+        warning.toggle(tooShort);
+      };
+      code.on("change keyup paste", checkCode);
+      $("#web-push-subscribe-generate-code").on("click", function() {
+        code.val(generateCode()).trigger("change");
+      });
+      checkCode();
+
+      // Nodes saved before this setting existed start with the default.
+      if (this.maxNewPerHour === undefined) {
+        $("#node-input-maxNewPerHour").val(10);
+      }
+    }
   });
 })();
 </script>
@@ -46,10 +94,41 @@
       <option value="de">Deutsch</option>
     </select>
   </div>
+  <div class="form-row">
+    <label for="node-input-code"><i class="fa fa-key"></i> Reg. code</label>
+    <input type="text" id="node-input-code" style="width: calc(70% - 100px);" autocomplete="off" spellcheck="false" placeholder="none: anyone can subscribe">
+    <button type="button" class="red-ui-button" id="web-push-subscribe-generate-code" style="margin-left: 4px;"><i class="fa fa-refresh"></i> Generate</button>
+    <div class="form-tips" id="web-push-subscribe-code-warning" style="display: none; margin-top: 6px;">The registration code needs at least 8 characters.</div>
+  </div>
+  <div class="form-row">
+    <label for="node-input-maxNewPerHour"><i class="fa fa-clock-o"></i> New per hour</label>
+    <input type="number" id="node-input-maxNewPerHour" min="0">
+  </div>
+  <div class="form-tips">
+    <b>Reg. code</b>: new devices have to enter this registration code on the page. Without a code
+    anyone who can open the page can subscribe. <b>New per hour</b>: how many new devices may
+    subscribe per hour, <code>0</code> for no limit.
+  </div>
 </script>
 
 <script type="text/html" data-help-name="web-push subscribe">
   <p>Serves a small web app where browsers and iPhones subscribe to notifications.</p>
+  <h3>Properties</h3>
+  <dl class="message-properties">
+    <dt>Path <span class="property-type">string</span></dt>
+    <dd>Where the app is served below the HTTP node root (<code>httpNodeRoot</code>).</dd>
+    <dt>App title <span class="property-type">string</span></dt>
+    <dd>Title of the page and name of the home screen app.</dd>
+    <dt>Language <span class="property-type">string</span></dt>
+    <dd>Language of the page texts.</dd>
+    <dt class="optional">Reg. code <span class="property-type">string</span></dt>
+    <dd>Registration code, at least 8 characters. When set, a new device has to enter it on the page
+      before it can subscribe. Devices that are already subscribed keep working, also after the code
+      was changed. Ten wrong codes pause the registration of new devices for up to ten minutes; the
+      node status shows that. The code is stored as a Node-RED credential.</dd>
+    <dt>New per hour <span class="property-type">number</span></dt>
+    <dd>How many new devices may subscribe per hour. Default 10, <code>0</code> switches the limit off.</dd>
+  </dl>
   <h3>Outputs</h3>
   <dl class="message-properties">
     <dt>topic <span class="property-type">string</span></dt>
@@ -64,6 +143,9 @@
     <code>https://nodered.example.com/web-push/</code>. Web Push needs HTTPS (or localhost).</p>
   <p>On iPhone and iPad (iOS 16.4 or later) open the page in Safari, add it with
     <i>Share → Add to Home Screen</i> and enable notifications from the home screen app.</p>
-  <p>Anyone who can open the page can subscribe. Protect it with <code>httpNodeAuth</code>
-    or a reverse proxy if Node-RED is reachable from the internet.</p>
+  <p>Without a registration code anyone who can open the page can subscribe and then receives every
+    notification that is sent to all subscriptions. If Node-RED is reachable from the internet, set a
+    registration code, or protect the path with <code>httpNodeAuth</code>,
+    <code>httpNodeMiddleware</code> or a reverse proxy. Delivery itself does not need the page to be
+    reachable.</p>
 </script>

@@ -7,15 +7,30 @@ const {
   renderManifest,
   renderServiceWorker,
 } = require("../lib/client-assets");
-const { normalizeMountPath, readJsonBody, removeRoutes } = require("../lib/http-routes");
+const {
+  isCrossSiteRequest,
+  isJsonRequest,
+  nodeMiddleware,
+  normalizeMountPath,
+  readJsonBody,
+  removeRoutes,
+} = require("../lib/http-routes");
+const { DEFAULT_MAX_NEW_PER_HOUR, MIN_CODE_LENGTH, RegistrationGuard } = require("../lib/registration-guard");
 const { SubscriptionError, endpointHost, normalizeSubscription } = require("../lib/subscriptions");
 
 const STATUS = Object.freeze({
+  codeLocked: Object.freeze({ fill: "yellow", shape: "ring", text: "registration paused: wrong codes" }),
+  codeTooShort: Object.freeze({ fill: "red", shape: "ring", text: "registration code too short" }),
   invalidConfig: Object.freeze({ fill: "red", shape: "ring", text: "invalid config" }),
   invalidPath: Object.freeze({ fill: "red", shape: "ring", text: "invalid path" }),
   missingConfig: Object.freeze({ fill: "red", shape: "ring", text: "missing config" }),
   storeError: Object.freeze({ fill: "red", shape: "ring", text: "store error" }),
 });
+
+function parseMaxNewPerHour(value) {
+  const parsed = Number.parseInt(value, 10);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : DEFAULT_MAX_NEW_PER_HOUR;
+}
 
 function sendText(res, contentType, body, extraHeaders = {}) {
   res.set({
@@ -27,8 +42,28 @@ function sendText(res, contentType, body, extraHeaders = {}) {
   res.send(body);
 }
 
-function sendJsonError(res, statusCode, message) {
-  res.status(statusCode).json({ error: message });
+function sendJsonError(res, statusCode, message, { reason, retryAfterSeconds } = {}) {
+  if (retryAfterSeconds) {
+    res.set({ "Retry-After": String(retryAfterSeconds) });
+  }
+  res.status(statusCode).json(reason ? { error: message, reason } : { error: message });
+}
+
+/**
+ * The POST routes change the store, so they only take JSON that the page
+ * itself sent. HTML forms and other "simple" requests, which a foreign page
+ * can send without asking, never carry that content type.
+ */
+function refuseForeignPost(req, res) {
+  if (isCrossSiteRequest(req)) {
+    sendJsonError(res, 403, "cross-site request rejected");
+    return true;
+  }
+  if (!isJsonRequest(req)) {
+    sendJsonError(res, 415, "content type must be application/json");
+    return true;
+  }
+  return false;
 }
 
 module.exports = function registerWebPushSubscribeNode(RED) {
@@ -40,7 +75,11 @@ module.exports = function registerWebPushSubscribeNode(RED) {
     node.title = typeof config.title === "string" && config.title.trim() ? config.title.trim() : "Node-RED";
     node.language = config.language === "de" ? "de" : "en";
     node.mountPath = normalizeMountPath(config.path || "/web-push");
+    node.maxNewPerHour = parseMaxNewPerHour(config.maxNewPerHour);
     node.pushConfig = RED.nodes.getNode(config.config);
+
+    // Kept in a closure so it never appears on the node object, in logs or in errors.
+    const registrationCode = typeof node.credentials?.code === "string" ? node.credentials.code.trim() : "";
 
     const setStatus = (status) => node.status({ ...status });
 
@@ -57,21 +96,53 @@ module.exports = function registerWebPushSubscribeNode(RED) {
       setStatus(STATUS.invalidPath);
       return;
     }
+    if (registrationCode !== "" && registrationCode.length < MIN_CODE_LENGTH) {
+      setStatus(STATUS.codeTooShort);
+      node.error(`registration code needs at least ${MIN_CODE_LENGTH} characters`);
+      return;
+    }
 
     const { publicKey } = node.pushConfig.getVapidDetails();
     const store = node.pushConfig.store;
     const base = node.mountPath;
+    const guard = new RegistrationGuard({ code: registrationCode, maxNewPerHour: node.maxNewPerHour });
+    let lockTimer;
+    let rateWarningQuietUntil = 0;
 
     const updateCountStatus = async () => {
+      if (guard.codeLockMs() > 0) {
+        setStatus(STATUS.codeLocked);
+        return;
+      }
       try {
         const count = await store.count();
-        setStatus({ fill: "green", shape: "dot", text: `${count} subscribed` });
+        const suffix = guard.codeRequired ? ", code required" : "";
+        setStatus({ fill: "green", shape: "dot", text: `${count} subscribed${suffix}` });
       } catch {
         setStatus(STATUS.storeError);
       }
     };
 
-    const indexHtml = renderIndexHtml({ title: node.title, language: node.language, publicKey });
+    const noteRefusal = (refused) => {
+      if (refused.lockStarted) {
+        const lockMs = guard.codeLockMs();
+        node.warn(`too many wrong registration codes: new devices cannot register for ${Math.ceil(lockMs / 60000)} min`);
+        setStatus(STATUS.codeLocked);
+        clearTimeout(lockTimer);
+        lockTimer = setTimeout(updateCountStatus, lockMs + 1000);
+        lockTimer.unref?.();
+      } else if (refused.reason === "rate-limited" && Date.now() >= rateWarningQuietUntil) {
+        rateWarningQuietUntil = Date.now() + refused.retryAfterSeconds * 1000;
+        node.warn(`limit of ${node.maxNewPerHour} new subscriptions per hour reached: further devices have to wait`);
+      }
+    };
+
+    const indexHtml = renderIndexHtml({
+      title: node.title,
+      language: node.language,
+      publicKey,
+      codeRequired: guard.codeRequired,
+    });
     const serviceWorker = renderServiceWorker({ publicKey });
     const manifest = renderManifest({ title: node.title });
 
@@ -101,6 +172,9 @@ module.exports = function registerWebPushSubscribeNode(RED) {
         sendText(res, "image/svg+xml", ICON_SVG);
       },
       async subscribe(req, res) {
+        if (refuseForeignPost(req, res)) {
+          return;
+        }
         try {
           const body = await readJsonBody(req);
           const input = body?.subscription;
@@ -109,7 +183,25 @@ module.exports = function registerWebPushSubscribeNode(RED) {
             node.pushConfig.subscriptionOptions(),
           );
           const replaces = typeof body?.replaces === "string" ? body.replaces : undefined;
+
+          // A device the store already knows refreshes or replaces its entry
+          // and proves that with its endpoint. Only new devices need the
+          // registration code and count towards the hourly limit.
+          const known = await store.has(subscription.endpoint)
+            || (replaces !== undefined && await store.has(replaces));
+          if (!known) {
+            const refused = guard.check(body?.code);
+            if (refused) {
+              sendJsonError(res, refused.statusCode, refused.message, refused);
+              noteRefusal(refused);
+              return;
+            }
+          }
+
           const result = await store.upsert(subscription, { replacesEndpoint: replaces });
+          if (result === "added") {
+            guard.recordRegistration();
+          }
           res.status(result === "added" ? 201 : 200).json({ ok: true });
           node.send({
             topic: result === "added" ? "subscribed" : "updated",
@@ -131,6 +223,9 @@ module.exports = function registerWebPushSubscribeNode(RED) {
         }
       },
       async unsubscribe(req, res) {
+        if (refuseForeignPost(req, res)) {
+          return;
+        }
         try {
           const body = await readJsonBody(req);
           if (typeof body?.endpoint !== "string") {
@@ -152,22 +247,30 @@ module.exports = function registerWebPushSubscribeNode(RED) {
       },
     };
 
+    // Routes added straight to RED.httpNode bypass httpNodeMiddleware, so it
+    // is applied here the same way the HTTP In node does.
     const http = RED.httpNode;
-    http.get(`${base}/`, handlers.index);
-    http.get(`${base}/app.js`, handlers.app);
-    http.get(`${base}/sw.js`, handlers.sw);
-    http.get(`${base}/manifest.webmanifest`, handlers.manifest);
-    http.get(`${base}/icon.svg`, handlers.icon);
-    http.post(`${base}/subscribe`, handlers.subscribe);
-    http.post(`${base}/unsubscribe`, handlers.unsubscribe);
+    const middleware = nodeMiddleware(RED.settings);
+    http.get(`${base}/`, ...middleware, handlers.index);
+    http.get(`${base}/app.js`, ...middleware, handlers.app);
+    http.get(`${base}/sw.js`, ...middleware, handlers.sw);
+    http.get(`${base}/manifest.webmanifest`, ...middleware, handlers.manifest);
+    http.get(`${base}/icon.svg`, ...middleware, handlers.icon);
+    http.post(`${base}/subscribe`, ...middleware, handlers.subscribe);
+    http.post(`${base}/unsubscribe`, ...middleware, handlers.unsubscribe);
 
     updateCountStatus();
 
     node.on("close", (done) => {
+      clearTimeout(lockTimer);
       removeRoutes(http, Object.values(handlers));
       done();
     });
   }
 
-  RED.nodes.registerType("web-push subscribe", WebPushSubscribeNode);
+  RED.nodes.registerType("web-push subscribe", WebPushSubscribeNode, {
+    credentials: {
+      code: { type: "text" },
+    },
+  });
 };
