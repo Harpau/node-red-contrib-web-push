@@ -5,7 +5,7 @@ const path = require("node:path");
 
 const { generateVapidKeys } = require("../lib/push-client");
 const { SubscriptionStore, defaultStorePath } = require("../lib/subscription-store");
-const { validateVapidDetails } = require("../lib/vapid");
+const { normalizeVapidKey, validateVapidDetails } = require("../lib/vapid");
 
 // Small on purpose: the subscribe page may be reachable by strangers, and
 // every stored subscription receives the notifications sent to all.
@@ -26,13 +26,13 @@ module.exports = function registerWebPushConfigNode(RED, dependencies = {}) {
 
     this.name = config.name;
     this.subject = typeof config.subject === "string" ? config.subject.trim() : "";
-    this.publicKey = typeof config.publicKey === "string" ? config.publicKey.trim() : "";
+    this.publicKey = normalizeVapidKey(config.publicKey);
     this.allowAnyEndpoint = config.allowAnyEndpoint === true;
     this.maxSubscriptions = Number.isInteger(maxSubscriptions) && maxSubscriptions > 0
       ? maxSubscriptions
       : DEFAULT_MAX_SUBSCRIPTIONS;
 
-    const privateKey = typeof credentials.privateKey === "string" ? credentials.privateKey.trim() : "";
+    const privateKey = normalizeVapidKey(credentials.privateKey);
     this.problems = validateVapidDetails({ subject: this.subject, publicKey: this.publicKey, privateKey });
 
     // Kept in a closure so it never appears on the node object, in logs or in errors.
@@ -41,6 +41,7 @@ module.exports = function registerWebPushConfigNode(RED, dependencies = {}) {
     this.store = dependencies.store || new SubscriptionStore({
       filePath: defaultStorePath(resolveUserDir(RED), this.id),
       maxSubscriptions: this.maxSubscriptions,
+      warn: (message) => this.warn(message),
     });
 
     this.subscriptionOptions = () => ({ allowAnyEndpoint: this.allowAnyEndpoint });

@@ -99,7 +99,15 @@
   <p>Both outputs carry <code>msg.webPush</code> with <code>sent</code>, <code>failed</code>,
     <code>expired</code> (endpoints the push service reported as gone) and <code>results</code>
     per subscription. With <b>All stored subscriptions</b> expired entries are removed from the store.</p>
+  <p>Each entry of <code>results</code> has <code>endpointHost</code>, <code>name</code>,
+    <code>ok</code>, <code>statusCode</code> and <code>error</code>. An <code>error</code> that starts
+    with <code>push service</code> comes from the connection to the push service or from its answer.
+    Any other <code>error</code> means that nothing was sent for that subscription. If the cause is
+    on this machine, the Node-RED log names it.</p>
   <h3>Details</h3>
+  <p>The node status shows the result of the last message with its day and time, for example
+    <code>sent 2 at 20 Dec 14:32:05</code> or <code>sent 1, failed 1 at 20 Dec 14:32:05</code>.
+    The time is written like in the Node-RED log.</p>
   <p>The notification uses the Declarative Web Push format. Safari 18.4+ shows it directly,
     other browsers through the service worker of the <i>web push subscribe</i> app.
     The encrypted payload is limited to about 3 KB.</p>

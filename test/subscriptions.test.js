@@ -3,7 +3,12 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 
-const { SubscriptionError, isAllowedEndpointHost, normalizeSubscription } = require("../lib/subscriptions");
+const {
+  KNOWN_PUSH_SERVICE_HOSTS,
+  SubscriptionError,
+  isAllowedEndpointHost,
+  normalizeSubscription,
+} = require("../lib/subscriptions");
 const { createSubscription } = require("./helpers/fixtures");
 
 test("accepts subscriptions of the known browser push services", () => {
@@ -23,6 +28,18 @@ test("rejects endpoints outside the known push services unless allowed", () => {
   assert.equal(isAllowedEndpointHost("FCM.GOOGLEAPIS.COM"), true);
 });
 
+test("accepts the push service of Chrome Beta, Dev and Canary by its exact name only", () => {
+  const subscription = createSubscription("jmt17.google.com");
+  assert.equal(normalizeSubscription(subscription).endpoint, subscription.endpoint);
+  assert.equal(isAllowedEndpointHost("JMT17.Google.com"), true);
+  assert.deepEqual(KNOWN_PUSH_SERVICE_HOSTS, ["jmt17.google.com"]);
+
+  for (const host of ["x.jmt17.google.com", "jmt18.google.com", "google.com", "www.google.com", "jmt17.google.com.evil.example", "evil-jmt17.google.com"]) {
+    assert.throws(() => normalizeSubscription(createSubscription(host)), /not a known push service/, host);
+  }
+  assert.throws(() => KNOWN_PUSH_SERVICE_HOSTS.push("evil.example"), TypeError);
+});
+
 test("rejects non-https endpoints and endpoints with credentials, also when any endpoint is allowed", () => {
   const subscription = createSubscription();
   assert.throws(() => normalizeSubscription({ ...subscription, endpoint: "http://fcm.googleapis.com/x" }, { allowAnyEndpoint: true }), /https/);
@@ -38,6 +55,25 @@ test("rejects malformed keys", () => {
   assert.throws(() => normalizeSubscription({ ...subscription, keys: { ...subscription.keys, auth: "!!" } }), /auth/);
   assert.throws(() => normalizeSubscription(null), /object/);
   assert.throws(() => normalizeSubscription([subscription]), /object/);
+});
+
+test("rejects a device key that is no point on the curve", () => {
+  const subscription = createSubscription();
+  const withKey = (bytes) => ({ ...subscription, keys: { ...subscription.keys, p256dh: bytes.toString("base64url") } });
+  const valid = Buffer.from(subscription.keys.p256dh, "base64url");
+
+  // Right length and right first byte, but no message can be encrypted for these.
+  const origin = Buffer.concat([Buffer.from([4]), Buffer.alloc(64)]);
+  const outOfRange = Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 0xff)]);
+  const offByOne = Buffer.from(valid);
+  offByOne[64] ^= 1;
+  for (const bytes of [origin, outOfRange, offByOne]) {
+    assert.throws(() => normalizeSubscription(withKey(bytes)), /subscription key p256dh is invalid/);
+  }
+  // The compressed form of a valid key is a point, but not in the form Web Push uses.
+  const compressed = Buffer.concat([Buffer.from([2 + (valid[64] & 1)]), valid.subarray(1, 33)]);
+  assert.throws(() => normalizeSubscription(withKey(compressed)), /subscription key p256dh is invalid/);
+  assert.ok(normalizeSubscription(withKey(valid)));
 });
 
 test("keeps only known keys and cleans name and app URL", () => {

@@ -83,9 +83,15 @@ function settingsFile({ port, extraSettings }) {
 /**
  * Starts Node-RED with one config node and one subscribe node on "/push".
  * `extraSettings` is JavaScript source that is placed into settings.js.
+ * `storeFile` is the content of a store file that exists before the start.
  */
-async function startNodeRed({ redJs, extraSettings = "", code, maxNewPerHour = 10, maxSubscriptions = 20 }) {
+async function startNodeRed({ redJs, extraSettings = "", code, maxNewPerHour = 10, maxSubscriptions = 20, storeFile }) {
   const userDir = fs.mkdtempSync(path.join(os.tmpdir(), "web-push-node-red-"));
+  const storePath = path.join(userDir, "web-push", "cfg1.json");
+  if (storeFile !== undefined) {
+    fs.mkdirSync(path.dirname(storePath), { recursive: true });
+    fs.writeFileSync(storePath, storeFile);
+  }
   const port = await freePort();
   const keys = createVapidKeys();
 
@@ -179,12 +185,23 @@ async function startNodeRed({ redJs, extraSettings = "", code, maxNewPerHour = 1
     port,
     userDir,
     keys,
+    storePath,
     output: () => output,
+    /** Resolves with the log once it matches; the log arrives a moment after a request. */
+    async waitForOutput(pattern, timeoutMs = 5_000) {
+      const until = Date.now() + timeoutMs;
+      while (!pattern.test(output)) {
+        if (Date.now() > until) {
+          throw new Error(`the Node-RED log does not match ${pattern}:\n${output}`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return output;
+    },
     request: (options) => request(port, options),
     /** Subscriptions in the store file of the config node. */
     stored() {
-      const file = path.join(userDir, "web-push", "cfg1.json");
-      return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")).subscriptions : [];
+      return fs.existsSync(storePath) ? JSON.parse(fs.readFileSync(storePath, "utf8")).subscriptions : [];
     },
     stop,
   };

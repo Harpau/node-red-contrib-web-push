@@ -104,9 +104,13 @@ for (const variant of VARIANTS) {
       const added = await post(instance, "subscribe", { subscription: first, name: "Tablet", code: CODE }, fromPage);
       assert.equal(added.status, 201);
       assert.deepEqual(added.json(), { ok: true });
-      // The refresh on the next visit carries no code.
-      assert.equal((await post(instance, "subscribe", { subscription: first }, fromPage)).status, 200);
-      assert.deepEqual(instance.stored().map((entry) => entry.endpoint), [first.endpoint]);
+      // The refresh on the next visit carries neither the code nor the name.
+      const appUrl = `http://127.0.0.1:${instance.port}/push/`;
+      assert.equal((await post(instance, "subscribe", { subscription: first, appUrl }, fromPage)).status, 200);
+      assert.deepEqual(
+        instance.stored().map(({ endpoint, name, appUrl: storedAppUrl }) => ({ endpoint, name, appUrl: storedAppUrl })),
+        [{ endpoint: first.endpoint, name: "Tablet", appUrl }],
+      );
     });
 
     await t.test("answers oversized and malformed bodies without dropping the connection", async () => {
@@ -139,11 +143,33 @@ for (const variant of VARIANTS) {
       assert.equal(instance.stored().length, 2);
     });
 
-    await t.test("keeps the registration code and the private key out of the log", () => {
-      const output = instance.output();
-      assert.match(output, /limit of 3 new subscriptions per hour reached/);
+    await t.test("keeps the registration code and the private key out of the log", async () => {
+      const output = await instance.waitForOutput(/limit of 3 new subscriptions per hour reached/);
       assert.equal(output.includes(CODE), false);
       assert.equal(output.includes(instance.keys.privateKey), false);
     });
   });
 }
+
+test("real Node-RED: a store file that is no store is set aside", { skip, timeout: 120_000 }, async (t) => {
+  // A file that was cut off, for example by a full disk.
+  const content = '{"version":1,"subscriptions":[{"endpoint":"https://fcm.googleapis.com/fcm/send/cut-off';
+  const instance = await startNodeRed({ redJs, storeFile: content });
+  t.after(() => instance.stop());
+
+  // Devices can subscribe again without a restart or a deploy.
+  const added = await post(instance, "subscribe", { subscription: createSubscription(), name: "Phone" });
+  assert.equal(added.status, 201);
+  assert.deepEqual(instance.stored().map((entry) => entry.name), ["Phone"]);
+
+  const folder = path.dirname(instance.storePath);
+  const files = fs.readdirSync(folder).sort();
+  assert.equal(files.length, 2, files.join(", "));
+  assert.equal(files[0], "cfg1.json");
+  assert.match(files[1], /^cfg1\.json\.broken-\d{8}T\d{9}Z$/);
+  assert.equal(fs.readFileSync(path.join(folder, files[1]), "utf8"), content);
+
+  const output = await instance.waitForOutput(/subscription store cfg1\.json was not readable as a store/);
+  assert.match(output, /\[warn\] .*subscription store cfg1\.json was not readable as a store and was moved to cfg1\.json\.broken-\d{8}T\d{9}Z; /);
+  assert.equal(output.includes("cut-off"), false);
+});
