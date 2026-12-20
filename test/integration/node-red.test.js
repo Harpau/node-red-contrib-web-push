@@ -29,10 +29,23 @@ const MIDDLEWARE = `httpNodeMiddleware: function (req, res, next) {
 const VARIANTS = [
   // The default: the editor API shares the root path with the HTTP nodes, so
   // its body parser reads every JSON request first.
-  { name: "editor and HTTP nodes on the same root path", extraSettings: MIDDLEWARE },
+  { name: "editor and HTTP nodes on the same root path", adminRoot: "", extraSettings: MIDDLEWARE },
   // Here nothing parses the body before the subscribe node does.
-  { name: "editor below its own root path", extraSettings: `${MIDDLEWARE}\n  httpAdminRoot: "/admin",` },
+  { name: "editor below its own root path", adminRoot: "/admin", extraSettings: `${MIDDLEWARE}\n  httpAdminRoot: "/admin",` },
 ];
+
+// Two users of the editor, each known by a token: one may do everything, one may only read.
+const ADMIN_AUTH = `adminAuth: {
+    type: "credentials",
+    users: [],
+    tokens: function (token) {
+      const users = {
+        "full-access-token": { username: "admin", permissions: "*" },
+        "read-only-token": { username: "reader", permissions: "read" },
+      };
+      return Promise.resolve(users[token] || null);
+    },
+  },`;
 
 const PNG_ICONS = ["icon-192.png", "icon-512.png", "icon-maskable-512.png"];
 const GET_ROUTES = [
@@ -51,6 +64,19 @@ function post(instance, route, body, headers = {}) {
     path: `/push/${route}`,
     headers: { "Content-Type": "application/json", ...headers },
     body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+}
+
+/** A request to the test flow of the helper: a GET without `body`, otherwise a POST with JSON. */
+function flow(instance, route, body) {
+  if (body === undefined) {
+    return instance.request({ path: `/test-flow/${route}` });
+  }
+  return instance.request({
+    method: "POST",
+    path: `/test-flow/${route}`,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
   });
 }
 
@@ -182,13 +208,202 @@ for (const variant of VARIANTS) {
       assert.equal(instance.stored().length, 2);
     });
 
-    await t.test("keeps the registration code and the private key out of the log", async () => {
+    // The device list of the editor. Its routes belong to the editor API.
+    const devicesPath = `${variant.adminRoot}/webpush-admin/cfg1/devices`;
+    /** What a button of the device list sends; `body` undefined sends no body at all. */
+    const act = (id, action, body = {}, headers = {}) => instance.request({
+      method: "POST",
+      path: `${devicesPath}/${id}/${action}`,
+      headers: { "Content-Type": "application/json", ...headers },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    });
+
+    await t.test("the device list shows the devices without keys or endpoints", async () => {
+      const res = await instance.request({ path: devicesPath });
+      assert.equal(res.status, 200);
+      assert.equal(res.headers["cache-control"], "no-store");
+      const { devices, maxSubscriptions } = res.json();
+      assert.equal(maxSubscriptions, 20);
+      const stored = instance.stored();
+      assert.equal(stored.length, 2);
+      assert.deepEqual(devices.map((device) => device.id), stored.map((entry) => entry.id));
+      for (const [index, device] of devices.entries()) {
+        assert.match(device.id, /^[0-9a-f]{16}$/);
+        assert.deepEqual(Object.keys(device).sort(), ["blocked", "createdAt", "endpointHost", "failures", "id", "updatedAt"]);
+        assert.equal(device.endpointHost, "fcm.googleapis.com");
+        assert.equal(res.text.includes(new URL(stored[index].endpoint).pathname), false);
+        assert.equal(res.text.includes(stored[index].keys.auth), false);
+        assert.equal(res.text.includes(stored[index].keys.p256dh), false);
+      }
+
+      assert.equal((await instance.request({ path: `${variant.adminRoot}/webpush-admin/missing/devices` })).status, 404);
+      // The id of any other node gives no list.
+      assert.equal((await instance.request({ path: `${variant.adminRoot}/webpush-admin/sub1/devices` })).status, 404);
+      if (variant.adminRoot) {
+        // Away from the editor API there is no such route.
+        assert.equal((await instance.request({ path: "/webpush-admin/cfg1/devices" })).status, 404);
+      }
+    });
+
+    await t.test("the device list renames, blocks and removes devices", async () => {
+      const [kept, removed] = instance.stored();
+      // The parser of the editor API has read this body before the route sees it.
+      const renamed = await act(kept.id, "rename", { name: " Kitchen tablet " });
+      assert.equal(renamed.status, 200);
+      assert.equal(renamed.json().device.name, "Kitchen tablet");
+      assert.equal(instance.stored()[0].name, "Kitchen tablet");
+      const noName = await act(kept.id, "rename", { name: 5 });
+      assert.equal(noName.status, 400);
+      assert.deepEqual(noName.json(), { error: "name must be a string" });
+      const oversized = await act(kept.id, "rename", { name: "x".repeat(9_000) });
+      assert.equal(oversized.status, 413);
+      assert.deepEqual(oversized.json(), { error: "request body too large" });
+      assert.equal(instance.stored()[0].name, "Kitchen tablet");
+
+      // Without a body, as from the command line.
+      const blocked = await instance.request({ method: "POST", path: `${devicesPath}/${kept.id}/block`, headers: { "Content-Type": "application/json" } });
+      assert.equal(blocked.status, 200);
+      assert.equal(blocked.json().device.blocked, true);
+      assert.equal(instance.stored()[0].blocked, true);
+
+      // The page of the blocked device learns it on its next visit, and no test reaches it.
+      const visit = await post(instance, "subscribe", { subscription: { endpoint: kept.endpoint, keys: kept.keys } });
+      assert.equal(visit.status, 403);
+      assert.deepEqual(visit.json(), { error: "device is blocked", reason: "blocked" });
+      const tested = await act(kept.id, "test");
+      assert.equal(tested.status, 409);
+      assert.deepEqual(tested.json(), { error: "device is blocked" });
+
+      const gone = await act(removed.id, "remove");
+      assert.equal(gone.status, 200);
+      assert.equal(gone.json().removed.id, removed.id);
+      assert.deepEqual(instance.stored().map((entry) => entry.id), [kept.id]);
+      assert.equal((await act(removed.id, "remove")).status, 404);
+      assert.equal((await act(kept.id, "destroy")).status, 404);
+      assert.equal((await act("not-an-id", "block")).status, 404);
+      assert.equal((await instance.request({ method: "POST", path: `${variant.adminRoot}/webpush-admin/sub1/devices/${kept.id}/remove`, headers: { "Content-Type": "application/json" }, body: "{}" })).status, 404);
+      assert.equal(instance.stored().length, 1);
+    });
+
+    await t.test("the device list refuses what a foreign page can make a browser send", async () => {
+      const [{ id }] = instance.stored();
+      const before = JSON.stringify(instance.stored());
+      // An HTML form cannot send JSON.
+      assert.equal((await act(id, "rename", JSON.stringify({ name: "Changed" }), { "Content-Type": "text/plain" })).status, 415);
+      assert.equal((await act(id, "remove", "x=1", { "Content-Type": "application/x-www-form-urlencoded" })).status, 415);
+      // A script of another site says where it runs.
+      const crossSite = await act(id, "remove", {}, { "Sec-Fetch-Site": "cross-site" });
+      assert.equal(crossSite.status, 403);
+      assert.deepEqual(crossSite.json(), { error: "cross-site request rejected" });
+      assert.equal((await act(id, "unblock", {}, { "Sec-Fetch-Site": "same-site" })).status, 403);
+      // Newer Node-RED versions refuse a foreign Origin themselves, older ones leave it to the route.
+      assert.equal((await act(id, "remove", {}, { Origin: "https://evil.example" })).status, 403);
+      assert.equal(JSON.stringify(instance.stored()), before);
+
+      // What the editor sends.
+      const fromEditor = { "Sec-Fetch-Site": "same-origin", Origin: `http://127.0.0.1:${instance.port}` };
+      const unblocked = await act(id, "unblock", {}, fromEditor);
+      assert.equal(unblocked.status, 200);
+      assert.equal(unblocked.json().device.blocked, false);
+      assert.equal("blocked" in instance.stored()[0], false);
+    });
+
+    await t.test("the devices node and the send node work on the same devices in a flow", async () => {
+      const [{ id }] = instance.stored();
+      const list = await flow(instance, "devices");
+      assert.equal(list.status, 200);
+      assert.deepEqual(
+        list.json().map((device) => ({ id: device.id, name: device.name, blocked: device.blocked })),
+        [{ id, name: "Kitchen tablet", blocked: false }],
+      );
+      assert.equal(list.text.includes(new URL(instance.stored()[0].endpoint).pathname), false);
+
+      const blocked = await flow(instance, "devices", { action: "block", devices: "kitchen tablet" });
+      assert.equal(blocked.status, 200);
+      assert.deepEqual(blocked.json().map((device) => device.blocked), [true]);
+      assert.equal(instance.stored()[0].blocked, true);
+
+      // The send node sends nothing to a blocked device and says why.
+      const refused = await flow(instance, "send", { devices: ["Kitchen tablet", "Nobody"] });
+      assert.deepEqual(refused.json(), { sent: 0, failed: 0, expired: [], results: [], error: "all matching devices are blocked", unknown: ["Nobody"] });
+      const unknown = await flow(instance, "send", { devices: "Nobody" });
+      assert.deepEqual(unknown.json(), { sent: 0, failed: 0, expired: [], results: [], error: "no device matches", unknown: ["Nobody"] });
+      const nobody = await flow(instance, "send", { devices: [] });
+      assert.equal(nobody.json().error, "msg.devices names no device");
+
+      // An error of the devices node ends the message, and a Catch node gets it.
+      const invalid = await flow(instance, "devices", { action: "remove", devices: [] });
+      assert.equal(invalid.status, 422);
+      assert.equal(invalid.text, "msg.devices names no device");
+      const noAction = await flow(instance, "devices", { action: "explode", devices: "Kitchen tablet" });
+      assert.equal(noAction.status, 422);
+      assert.equal(noAction.text, "msg.action must be list, remove, block or unblock");
+      assert.equal(instance.stored().length, 1);
+
+      const unblocked = await flow(instance, "devices", { action: "unblock", devices: [{ id }] });
+      assert.deepEqual(unblocked.json().map((device) => device.blocked), [false]);
+      const removed = await flow(instance, "devices", { action: "remove", devices: [id, "Nobody"] });
+      assert.deepEqual(removed.json().map((device) => device.id), [id]);
+      assert.equal(instance.stored().length, 0);
+      assert.deepEqual((await flow(instance, "devices")).json(), []);
+    });
+
+    await t.test("keeps the registration code, the private key and the endpoints out of the log", async () => {
       const output = await instance.waitForOutput(/limit of 3 new subscriptions per hour reached/);
       assert.equal(output.includes(CODE), false);
       assert.equal(output.includes(instance.keys.privateKey), false);
+      assert.equal(output.includes(new URL(first.endpoint).pathname), false);
+      assert.doesNotMatch(output, /\[error\]/);
     });
   });
 }
+
+test("real Node-RED: the device list follows the permissions of the editor", { skip, timeout: 120_000 }, async (t) => {
+  const instance = await startNodeRed({ redJs, extraSettings: ADMIN_AUTH });
+  t.after(() => instance.stop());
+
+  // The subscribe page is no part of the editor and needs no login.
+  assert.equal((await post(instance, "subscribe", { subscription: createSubscription(), name: "Phone" })).status, 201);
+  const [{ id }] = instance.stored();
+
+  const admin = (route, token, method = "GET") => instance.request({
+    method,
+    path: `/webpush-admin/cfg1/${route}`,
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(method === "POST" ? { "Content-Type": "application/json" } : {}),
+    },
+    body: method === "POST" ? "{}" : undefined,
+  });
+  const untouched = () => assert.deepEqual(
+    instance.stored().map((entry) => ({ name: entry.name, blocked: entry.blocked })),
+    [{ name: "Phone", blocked: undefined }],
+  );
+
+  // Without a login there is nothing, not even the list.
+  for (const token of [undefined, "unknown-token"]) {
+    const list = await admin("devices", token);
+    assert.equal(list.status, 401, String(token));
+    assert.equal(list.text.includes("Phone"), false);
+    assert.equal((await admin(`devices/${id}/remove`, token, "POST")).status, 401, String(token));
+  }
+  untouched();
+
+  // A user who may only read sees the list and cannot change it.
+  const list = await admin("devices", "read-only-token");
+  assert.equal(list.status, 200);
+  assert.deepEqual(list.json().devices.map((device) => device.name), ["Phone"]);
+  for (const action of ["rename", "block", "unblock", "remove", "test"]) {
+    assert.equal((await admin(`devices/${id}/${action}`, "read-only-token", "POST")).status, 401, action);
+  }
+  untouched();
+
+  const blocked = await admin(`devices/${id}/block`, "full-access-token", "POST");
+  assert.equal(blocked.status, 200);
+  assert.equal(instance.stored()[0].blocked, true);
+  assert.equal((await admin(`devices/${id}/remove`, "full-access-token", "POST")).status, 200);
+  assert.equal(instance.stored().length, 0);
+});
 
 test("real Node-RED: a store file that is no store is set aside", { skip, timeout: 120_000 }, async (t) => {
   // A file that was cut off, for example by a full disk.

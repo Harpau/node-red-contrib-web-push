@@ -1,20 +1,19 @@
 "use strict";
 
+const { deliver, requestOptions } = require("../lib/delivery");
+const { DeviceSelectionError, parseDeviceSelection, selectEntries } = require("../lib/devices");
+const { logTime } = require("../lib/log-time");
 const {
   NotificationError,
   buildNotification,
   buildSendOptions,
-  serializeForSubscription,
+  mergeSendOptions,
 } = require("../lib/notification");
 const { sendPush } = require("../lib/push-client");
-const { describeStoreError } = require("../lib/subscription-store");
-const { SubscriptionError, endpointHost, normalizeSubscription } = require("../lib/subscriptions");
+const { ID_PATTERN, describeStoreError } = require("../lib/subscription-store");
+const { SubscriptionError } = require("../lib/subscriptions");
 
 const CONCURRENCY = 10;
-const REQUEST_TIMEOUT_MS = 15000;
-const EXPIRED_STATUS_CODES = new Set([404, 410]);
-// Codes of network errors such as ENOTFOUND or ECONNREFUSED: fixed words, never data.
-const ERROR_CODE_PATTERN = /^[A-Z][A-Z0-9_]{2,48}$/;
 
 const STATUS = Object.freeze({
   invalidConfig: Object.freeze({ fill: "red", shape: "ring", text: "invalid config" }),
@@ -22,53 +21,6 @@ const STATUS = Object.freeze({
   ready: Object.freeze({ fill: "green", shape: "dot", text: "ready" }),
   sending: Object.freeze({ fill: "blue", shape: "dot", text: "sending" }),
 });
-
-/**
- * The text for msg.webPush. It never repeats the message of a foreign error,
- * which could contain key material or a full endpoint.
- */
-function describeError(error) {
-  if (error instanceof SubscriptionError || error instanceof NotificationError) {
-    return error.message;
-  }
-  if (typeof error?.statusCode === "number") {
-    return `push service answered HTTP ${error.statusCode}`;
-  }
-  if (error?.local === true) {
-    // Raised by lib/push-client.js with a fixed text: nothing was sent.
-    return error.message;
-  }
-  if (error?.code === "ETIMEDOUT" || /timeout/i.test(error?.message || "")) {
-    return "push service timed out";
-  }
-  const code = typeof error?.code === "string" && ERROR_CODE_PATTERN.test(error.code) ? ` (${error.code})` : "";
-  return `push service not reachable${code}`;
-}
-
-/** Replaces key material and full endpoints in a text that goes to the log. */
-function redact(text, secrets) {
-  let result = String(text);
-  for (const secret of secrets) {
-    if (typeof secret === "string" && secret.length >= 8) {
-      result = result.split(secret).join("[redacted]");
-    }
-  }
-  return result;
-}
-
-const MONTHS = Object.freeze(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]);
-
-/**
- * Day and time as the Node-RED log writes them, such as "20 Dec 14:32:05".
- * A status stays until the next message, so the time alone would not say
- * which day it was, and the same text finds the matching lines in the log.
- */
-function logTime(date) {
-  const time = [date.getHours(), date.getMinutes(), date.getSeconds()]
-    .map((part) => String(part).padStart(2, "0"))
-    .join(":");
-  return `${date.getDate()} ${MONTHS[date.getMonth()]} ${time}`;
-}
 
 async function runWithConcurrency(items, limit, worker) {
   const results = new Array(items.length);
@@ -84,15 +36,45 @@ async function runWithConcurrency(items, limit, worker) {
   return results;
 }
 
-function collectTargets(msg, target, store) {
-  if (target === "msg") {
+/**
+ * The subscriptions one message goes to. `fromStore` says whether they are
+ * entries of the store, whose delivery times are kept and whose expired
+ * entries are removed. Blocked entries of the store get nothing.
+ * Throws a SubscriptionError or DeviceSelectionError with the text for
+ * msg.webPush.error; `error.unknown` then lists the names that matched nothing.
+ */
+async function collectTargets(msg, node, store) {
+  if (node.target === "msg") {
     const raw = msg.subscription;
     if (raw === undefined || raw === null) {
       throw new SubscriptionError("msg.subscription is missing");
     }
-    return Promise.resolve(Array.isArray(raw) ? raw : [raw]);
+    return { targets: Array.isArray(raw) ? raw : [raw], fromStore: false };
   }
-  return store.list();
+
+  if (node.target === "devices") {
+    // msg.devices takes the place of the node setting as soon as it is set,
+    // also when it is empty: an empty list from a flow sends to nobody.
+    const fromMsg = msg.devices !== undefined && msg.devices !== null;
+    const selectors = fromMsg
+      ? parseDeviceSelection(msg.devices, "msg.devices")
+      : parseDeviceSelection(node.devices, "Devices");
+    const { matched, unknown } = selectEntries(await store.list(), selectors);
+    const targets = matched.filter((entry) => entry.blocked !== true);
+    if (targets.length === 0) {
+      const error = new DeviceSelectionError(matched.length > 0 ? "all matching devices are blocked" : "no device matches");
+      error.unknown = unknown;
+      throw error;
+    }
+    return { targets, fromStore: true, unknown };
+  }
+
+  const entries = await store.list();
+  const targets = entries.filter((entry) => entry.blocked !== true);
+  if (targets.length === 0) {
+    throw new SubscriptionError(entries.length > 0 ? "all devices are blocked" : "no subscriptions");
+  }
+  return { targets, fromStore: true };
 }
 
 module.exports = function registerWebPushSendNode(RED, dependencies = {}) {
@@ -104,7 +86,8 @@ module.exports = function registerWebPushSendNode(RED, dependencies = {}) {
     const node = this;
 
     node.name = config.name;
-    node.target = config.target === "msg" ? "msg" : "all";
+    node.target = ["msg", "devices"].includes(config.target) ? config.target : "all";
+    node.devices = typeof config.devices === "string" ? config.devices : "";
     node.defaults = {
       title: config.title,
       url: config.url,
@@ -135,8 +118,11 @@ module.exports = function registerWebPushSendNode(RED, dependencies = {}) {
       const forward = nodeSend || ((messages) => node.send(messages));
       const finish = done || ((error) => error && node.error(error, msg));
 
-      const fail = (message, { keepStatus = false } = {}) => {
+      const fail = (message, { keepStatus = false, unknown } = {}) => {
         msg.webPush = { sent: 0, failed: 0, expired: [], results: [], error: message };
+        if (unknown) {
+          msg.webPush.unknown = unknown;
+        }
         if (!keepStatus) {
           setResultStatus("red", "ring", message);
         }
@@ -158,22 +144,22 @@ module.exports = function registerWebPushSendNode(RED, dependencies = {}) {
       let options;
       try {
         notification = buildNotification(msg.payload, node.defaults);
-        options = {
-          ...buildSendOptions(node.sendOptionConfig),
-          vapidDetails: node.pushConfig.getVapidDetails(),
-          timeout: REQUEST_TIMEOUT_MS,
-        };
+        options = requestOptions(
+          buildSendOptions(mergeSendOptions(node.sendOptionConfig, msg.pushOptions)),
+          node.pushConfig.getVapidDetails(),
+        );
       } catch (error) {
         fail(error instanceof NotificationError ? error.message : "notification could not be built");
         return;
       }
 
-      let rawTargets;
+      const store = node.pushConfig.store;
+      let selection;
       try {
-        rawTargets = await collectTargets(msg, node.target, node.pushConfig.store);
+        selection = await collectTargets(msg, node, store);
       } catch (error) {
-        if (error instanceof SubscriptionError) {
-          fail(error.message);
+        if (error instanceof SubscriptionError || error instanceof DeviceSelectionError) {
+          fail(error.message, { unknown: node.target === "devices" ? error.unknown || [] : undefined });
         } else {
           // A problem on this machine, not with a push service.
           node.error(`subscription store: ${describeStoreError(error)}`);
@@ -181,8 +167,8 @@ module.exports = function registerWebPushSendNode(RED, dependencies = {}) {
         }
         return;
       }
-
-      if (rawTargets.length === 0) {
+      const { targets, fromStore, unknown } = selection;
+      if (targets.length === 0) {
         fail("no subscriptions");
         return;
       }
@@ -192,77 +178,70 @@ module.exports = function registerWebPushSendNode(RED, dependencies = {}) {
       const localProblems = new Map();
       const noteLocalProblem = (detail) => localProblems.set(detail, (localProblems.get(detail) || 0) + 1);
 
-      const results = await runWithConcurrency(rawTargets, CONCURRENCY, async (raw) => {
-        let subscription;
-        try {
-          subscription = normalizeSubscription(raw, subscriptionOptions);
-        } catch (error) {
-          const text = describeError(error);
+      const outcomes = await runWithConcurrency(targets, CONCURRENCY, async (raw) => {
+        const outcome = await deliver({ subscription: raw, notification, options, subscriptionOptions, send });
+        if (outcome.localProblem) {
+          noteLocalProblem(outcome.localProblem);
+        } else if (outcome.invalid && fromStore) {
           // A stored entry that is no usable subscription fails every time,
           // and no flow can change that. One from msg.subscription is input
           // of the flow, which gets the answer in msg.webPush.
-          if (node.target === "all") {
-            noteLocalProblem(text);
-          }
-          return { ok: false, endpointHost: endpointHost(raw?.endpoint), error: text };
+          noteLocalProblem(outcome.result.error);
         }
-        const result = { endpointHost: endpointHost(subscription.endpoint) };
-        if (subscription.name) {
-          result.name = subscription.name;
+        // The id lets a flow name the device to the devices node.
+        if (fromStore && typeof raw?.id === "string" && ID_PATTERN.test(raw.id)) {
+          outcome.result = { ...outcome.result, id: raw.id };
         }
-        try {
-          const payload = serializeForSubscription(notification, subscription);
-          const response = await send(subscription, payload, options);
-          return { ...result, ok: true, statusCode: response.statusCode };
-        } catch (error) {
-          if (error?.local === true) {
-            noteLocalProblem(redact(error.cause?.message || error.message, [
-              options.vapidDetails.privateKey,
-              subscription.keys.auth,
-              subscription.keys.p256dh,
-              subscription.endpoint,
-            ]));
-          }
-          const statusCode = typeof error?.statusCode === "number" ? error.statusCode : undefined;
-          return {
-            ...result,
-            ok: false,
-            statusCode,
-            expired: EXPIRED_STATUS_CODES.has(statusCode),
-            endpoint: subscription.endpoint,
-            error: describeError(error),
-          };
+        // The store finds an entry by the endpoint as it is stored.
+        if (fromStore && typeof raw?.endpoint === "string") {
+          outcome.storedEndpoint = raw.endpoint;
         }
+        return outcome;
       });
 
-      const expired = results.filter((r) => r.expired).map((r) => r.endpoint);
-      if (expired.length > 0 && node.target === "all") {
+      const expired = outcomes.filter((outcome) => outcome.expired).map((outcome) => outcome.endpoint);
+      if (fromStore) {
+        const gone = outcomes.filter((outcome) => outcome.expired).map((outcome) => outcome.storedEndpoint ?? outcome.endpoint);
+        if (gone.length > 0) {
+          try {
+            await store.remove(gone);
+          } catch (error) {
+            node.warn(`expired subscriptions could not be removed: ${describeStoreError(error)}`);
+          }
+        }
+        // What happened to the other entries is kept with them, for the device list.
         try {
-          await node.pushConfig.store.remove(expired);
+          await store.recordDeliveries(outcomes
+            .filter((outcome) => outcome.storedEndpoint !== undefined && !outcome.expired)
+            .map((outcome) => ({ endpoint: outcome.storedEndpoint, ok: outcome.result.ok, error: outcome.result.error })));
         } catch (error) {
-          node.warn(`expired subscriptions could not be removed: ${describeStoreError(error)}`);
+          node.warn(`delivery times could not be noted: ${describeStoreError(error)}`);
         }
       }
 
       // Failures on this machine need the attention of whoever runs it, so
       // their cause goes to the log, once per cause.
       for (const [detail, count] of localProblems) {
-        node.error(`${count} of ${results.length} notifications failed before sending: ${detail}`);
+        node.error(`${count} of ${outcomes.length} notifications failed before sending: ${detail}`);
       }
 
-      const publicResults = results.map(({ endpoint, ...rest }) => rest);
-      const sent = results.filter((r) => r.ok).length;
+      const results = outcomes.map((outcome) => outcome.result);
+      const sent = results.filter((result) => result.ok).length;
       const failed = results.length - sent;
+      const unknownText = unknown && unknown.length > 0 ? `, unknown ${unknown.length}` : "";
 
-      if (failed === 0) {
-        setResultStatus("green", "dot", `sent ${sent}`);
-      } else if (sent > 0) {
-        setResultStatus("yellow", "dot", `sent ${sent}, failed ${failed}`);
+      if (sent === 0) {
+        setResultStatus("red", "dot", `failed ${failed}${unknownText}`);
+      } else if (failed > 0 || unknownText) {
+        setResultStatus("yellow", "dot", `sent ${sent}${failed > 0 ? `, failed ${failed}` : ""}${unknownText}`);
       } else {
-        setResultStatus("red", "dot", `failed ${failed}`);
+        setResultStatus("green", "dot", `sent ${sent}`);
       }
 
-      msg.webPush = { sent, failed, expired, results: publicResults };
+      msg.webPush = { sent, failed, expired, results };
+      if (unknown) {
+        msg.webPush.unknown = unknown;
+      }
       if (sent > 0) {
         forward([msg, null]);
       } else {

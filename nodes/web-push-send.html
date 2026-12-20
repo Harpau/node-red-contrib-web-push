@@ -7,6 +7,7 @@
       name: { value: "" },
       config: { value: "", type: "web-push config", required: true },
       target: { value: "all" },
+      devices: { value: "" },
       title: { value: "Node-RED" },
       url: { value: "" },
       icon: { value: "" },
@@ -23,7 +24,15 @@
     label: function() {
       return this.name || "web push send";
     },
-    outputLabels: ["sent", "failed"]
+    outputLabels: ["sent", "failed"],
+    oneditprepare: function() {
+      const target = $("#node-input-target");
+      const showDevices = function() {
+        $("#web-push-send-devices-row").toggle(target.val() === "devices");
+      };
+      target.on("change", showDevices);
+      showDevices();
+    }
   });
 })();
 </script>
@@ -40,9 +49,16 @@
   <div class="form-row">
     <label for="node-input-target"><i class="fa fa-users"></i> Send to</label>
     <select id="node-input-target">
-      <option value="all">All stored subscriptions</option>
+      <option value="all">All devices</option>
+      <option value="devices">Devices by name</option>
       <option value="msg">msg.subscription</option>
     </select>
+  </div>
+  <div class="form-row" id="web-push-send-devices-row">
+    <label for="node-input-devices"><i class="fa fa-mobile"></i> Devices</label>
+    <input type="text" id="node-input-devices" placeholder="Kitchen tablet, Phone">
+    <div class="form-tips" style="margin-top: 6px;">Names of devices, separated by commas. A message with
+      <code>msg.devices</code> goes to the devices named there instead.</div>
   </div>
   <div class="form-row">
     <label for="node-input-title"><i class="fa fa-header"></i> Title</label>
@@ -81,6 +97,25 @@
 
 <script type="text/html" data-help-name="web-push send">
   <p>Sends a Web Push notification for each incoming message.</p>
+  <h3>Properties</h3>
+  <dl class="message-properties">
+    <dt>Send to <span class="property-type">string</span></dt>
+    <dd><b>All devices</b>: every device of the config node that is not blocked.<br>
+      <b>Devices by name</b>: only the devices named in <b>Devices</b> or in <code>msg.devices</code>.<br>
+      <b>msg.subscription</b>: subscriptions that the flow keeps itself.</dd>
+    <dt>Devices <span class="property-type">string</span></dt>
+    <dd>Only with <b>Devices by name</b>: device names or device ids, separated by commas. Names are
+      compared without regard to upper and lower case. Several devices may share a name; all of them
+      get the notification. The device list of the config node shows the names. A text in the form
+      of a device id is always taken as an id.</dd>
+    <dt>Title, Click URL, Icon URL, Tag <span class="property-type">string</span></dt>
+    <dd>Used where <code>msg.payload</code> does not set them. The click URL and the icon URL have to
+      be absolute URLs.</dd>
+    <dt>TTL, Urgency, Topic</dt>
+    <dd>What the push service does with a notification for a device that is offline: how many seconds
+      it keeps it (<b>TTL</b>), how urgently it wakes the device (<b>Urgency</b>), and which waiting
+      notification a new one replaces (<b>Topic</b>). <code>msg.pushOptions</code> can set them for one message.</dd>
+  </dl>
   <h3>Inputs</h3>
   <dl class="message-properties">
     <dt>payload <span class="property-type">string | object</span></dt>
@@ -88,6 +123,17 @@
       <code>url</code>, <code>icon</code>, <code>image</code>, <code>tag</code>, <code>lang</code>,
       <code>dir</code>, <code>silent</code>, <code>badge</code> (number) and <code>data</code>.
       Missing values use the node settings.</dd>
+    <dt class="optional">devices <span class="property-type">string | array | object</span></dt>
+    <dd>Only with <b>Send to: Devices by name</b>: takes the place of <b>Devices</b>. A string holds
+      names or ids separated by commas, an array one name or id per item. Devices as the
+      <i>web push devices</i> node lists them work as items too, and one device alone works without
+      an array: with the <code>msg.payload</code> of a <i>web push subscribe</i> message the
+      notification goes to the device that just subscribed. An empty value is an error; it never
+      means all devices.</dd>
+    <dt class="optional">pushOptions <span class="property-type">object</span></dt>
+    <dd><code>ttl</code> (seconds), <code>urgency</code> (<code>very-low</code>, <code>low</code>,
+      <code>normal</code>, <code>high</code>) and <code>topic</code> for this message, in place of the
+      node settings. An empty <code>topic</code> sends the message without a topic.</dd>
     <dt class="optional">subscription <span class="property-type">object | array</span></dt>
     <dd>Only with <b>Send to: msg.subscription</b>: one or more PushSubscription objects.</dd>
   </dl>
@@ -98,13 +144,20 @@
   </ol>
   <p>Both outputs carry <code>msg.webPush</code> with <code>sent</code>, <code>failed</code>,
     <code>expired</code> (endpoints the push service reported as gone) and <code>results</code>
-    per subscription. With <b>All stored subscriptions</b> expired entries are removed from the store.</p>
+    per subscription. Expired entries are removed from the store, unless the subscriptions came from
+    <code>msg.subscription</code>. With <b>Devices by name</b> there is also <code>unknown</code>:
+    the names that matched no device.</p>
   <p>Each entry of <code>results</code> has <code>endpointHost</code>, <code>name</code>,
-    <code>ok</code>, <code>statusCode</code> and <code>error</code>. An <code>error</code> that starts
-    with <code>push service</code> comes from the connection to the push service or from its answer.
-    Any other <code>error</code> means that nothing was sent for that subscription. If the cause is
-    on this machine, the Node-RED log names it.</p>
+    <code>id</code> (for stored devices), <code>ok</code>, <code>statusCode</code> and <code>error</code>.
+    An <code>error</code> that starts with <code>push service</code> comes from the connection to the
+    push service or from its answer. Any other <code>error</code> means that nothing was sent for that
+    subscription. If the cause is on this machine, the Node-RED log names it.</p>
   <h3>Details</h3>
+  <p>Blocked devices get nothing and do not appear in the results. If every device that would get
+    the message is blocked, the message goes to the second output.</p>
+  <p>A device chooses its own name on the subscription page, and you can change it in the device list
+    of the config node. Sending by name is a convenience, not a protection: whoever may subscribe can
+    give a device any name.</p>
   <p>The node status shows the result of the last message with its day and time, for example
     <code>sent 2 at 20 Dec 14:32:05</code> or <code>sent 1, failed 1 at 20 Dec 14:32:05</code>.
     The time is written like in the Node-RED log.</p>

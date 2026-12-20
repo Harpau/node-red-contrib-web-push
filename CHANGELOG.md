@@ -1,6 +1,71 @@
 # Changelog
 
-## 0.4.0 (unreleased)
+## 0.5.0 (unreleased)
+
+Device management: the editor shows who subscribed, a device can be renamed,
+tested, blocked and removed, and a notification can go to single devices by
+name. Existing subscriptions, keys and flows keep working.
+
+### Added
+
+- `web-push config`: the dialog lists the devices that subscribed with the
+  config node, with their name, push service, registration, last visit, the
+  last notification that a push service accepted, and how many failed since
+  then and why. A device can be renamed, tested with a test notification,
+  blocked, unblocked and removed. The list takes effect at once, without a
+  deploy.
+  - It uses two new routes of the editor:
+    `GET <httpAdminRoot>/webpush-admin/<config-node-id>/devices` (permission
+    `web-push.read`) and
+    `POST <httpAdminRoot>/webpush-admin/<config-node-id>/devices/<device-id>/<action>`
+    with `rename`, `block`, `unblock`, `remove` or `test` (permission
+    `web-push.write`). The `POST` route only accepts `application/json` that
+    the editor itself sent.
+- New node `web-push devices` (palette label `web push devices`): lists the
+  devices for a flow, or removes, blocks and unblocks the devices named in
+  `msg.devices`.
+- `web-push send`: **Send to: Devices by name** sends to the devices named in
+  the new **Devices** field or in `msg.devices`, by name or by id. Several
+  devices may share a name. `msg.webPush.unknown` lists the names that matched
+  no device, and the entries of `msg.webPush.results` carry the `id` of a
+  stored device.
+- `web-push send`: `msg.pushOptions` sets `ttl`, `urgency` and `topic` for one
+  message.
+- Blocking: nothing is sent to a blocked device. It stays in the store, counts
+  towards **Max. subscriptions** and cannot lift the block by opening the
+  page, by unsubscribing or by renewing its subscription. The page tells it
+  that it is blocked (`403` with the reason `blocked`), and the subscribe node
+  sends no message for it.
+- `web-push subscribe`: `msg.payload.id` names the device, `unsubscribed`
+  carries the name and `msg.subscription` as it was stored, and `updated`
+  carries `msg.replaces`, the old endpoint, when a device came with a new
+  subscription. A flow that keeps its own list can now tell which entry a
+  message is about.
+- The store keeps an id for each device, the block, and when notifications
+  were last accepted or refused. Entries of older versions get their id when
+  the file is first read. Delivery times are written at most every 30 seconds
+  and when the config node closes.
+- The example flow also sends to one device by name and lists the devices.
+
+### Fixed
+
+- After new VAPID keys the old subscriptions failed for good, and each device
+  had to disable and enable notifications by hand. The page now notices that
+  its subscription belongs to another key, subscribes again and takes over
+  its entry, with its name and without the registration code. If the browser
+  wants a tap for that, the page asks for one.
+
+### Changed
+
+- `web-push send`: *All stored subscriptions* is now called *All devices*. It
+  skips blocked devices, and with only blocked devices the message goes to
+  output 2 with `all devices are blocked`.
+- `web-push subscribe`: the status counts blocked devices on their own, such
+  as `2 subscribed, 1 blocked`.
+- The text before new VAPID keys are generated now says that devices renew
+  their subscription by themselves.
+
+## 0.4.0 (2026-12-20, not published to npm)
 
 ### Added
 

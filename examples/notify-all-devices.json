@@ -4,7 +4,7 @@
     "type": "tab",
     "label": "Web Push example",
     "disabled": false,
-    "info": "1. Open the web push config node, set the subject and click Generate VAPID keys.\n2. Open the web push subscribe node and generate a registration code, unless only trusted devices can reach Node-RED. Deploy.\n3. Open https://<your-node-red>/web-push/ on each device, enter the code and enable notifications. On iPhone add the page to the home screen first.\n4. Click the inject node."
+    "info": "1. Open the web push config node, set the subject and click Generate VAPID keys.\n2. Open the web push subscribe node and generate a registration code, unless only trusted devices can reach Node-RED. Deploy.\n3. Open https://<your-node-red>/web-push/ on each device, enter the code and enable notifications. On iPhone add the page to the home screen first.\n4. Click the inject node \"Washing machine done\". Every device gets the notification.\n5. Open the web push config node again. Its Devices list shows who subscribed. Rename one device to \"Kitchen tablet\" and click the inject node \"Dinner is ready\". Only that device gets the notification.\n6. Click the inject node \"List devices\" and look at the debug sidebar."
   },
   {
     "id": "a1f0c2d3e4b5a602",
@@ -64,6 +64,7 @@
     "name": "",
     "config": "a1f0c2d3e4b5a602",
     "target": "all",
+    "devices": "",
     "title": "Node-RED",
     "url": "",
     "icon": "",
@@ -85,8 +86,8 @@
     "console": false,
     "complete": "webPush",
     "targetType": "msg",
-    "x": 610,
-    "y": 140,
+    "x": 630,
+    "y": 190,
     "wires": []
   },
   {
@@ -99,8 +100,80 @@
     "console": false,
     "complete": "webPush",
     "targetType": "msg",
-    "x": 610,
-    "y": 180,
+    "x": 630,
+    "y": 230,
+    "wires": []
+  },
+  {
+    "id": "a1f0c2d3e4b5a609",
+    "type": "inject",
+    "z": "a1f0c2d3e4b5a601",
+    "name": "Dinner is ready",
+    "props": [{ "p": "payload" }, { "p": "devices", "v": "Kitchen tablet", "vt": "str" }],
+    "repeat": "",
+    "once": false,
+    "payload": "Dinner is ready.",
+    "payloadType": "str",
+    "x": 140,
+    "y": 260,
+    "wires": [["a1f0c2d3e4b5a60a"]]
+  },
+  {
+    "id": "a1f0c2d3e4b5a60a",
+    "type": "web-push send",
+    "z": "a1f0c2d3e4b5a601",
+    "name": "to msg.devices",
+    "config": "a1f0c2d3e4b5a602",
+    "target": "devices",
+    "devices": "",
+    "title": "Node-RED",
+    "url": "",
+    "icon": "",
+    "tag": "",
+    "ttl": 3600,
+    "urgency": "normal",
+    "topic": "",
+    "x": 400,
+    "y": 260,
+    "wires": [["a1f0c2d3e4b5a607"], ["a1f0c2d3e4b5a608"]]
+  },
+  {
+    "id": "a1f0c2d3e4b5a60b",
+    "type": "inject",
+    "z": "a1f0c2d3e4b5a601",
+    "name": "List devices",
+    "props": [{ "p": "payload" }],
+    "repeat": "",
+    "once": false,
+    "payload": "",
+    "payloadType": "date",
+    "x": 130,
+    "y": 340,
+    "wires": [["a1f0c2d3e4b5a60c"]]
+  },
+  {
+    "id": "a1f0c2d3e4b5a60c",
+    "type": "web-push devices",
+    "z": "a1f0c2d3e4b5a601",
+    "name": "",
+    "config": "a1f0c2d3e4b5a602",
+    "action": "list",
+    "x": 400,
+    "y": 340,
+    "wires": [["a1f0c2d3e4b5a60d"]]
+  },
+  {
+    "id": "a1f0c2d3e4b5a60d",
+    "type": "debug",
+    "z": "a1f0c2d3e4b5a601",
+    "name": "devices",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "x": 620,
+    "y": 340,
     "wires": []
   }
 ]

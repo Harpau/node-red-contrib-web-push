@@ -10,7 +10,7 @@ const { KNOWN_PUSH_SERVICE_HOSTS, KNOWN_PUSH_SERVICE_SUFFIXES } = require("../li
 const rootDir = path.resolve(__dirname, "..");
 const packageJson = JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf8"));
 const packageLock = JSON.parse(fs.readFileSync(path.join(rootDir, "package-lock.json"), "utf8"));
-const expectedTypes = ["web-push config", "web-push subscribe", "web-push send"];
+const expectedTypes = ["web-push config", "web-push subscribe", "web-push send", "web-push devices"];
 
 test("package metadata", () => {
   assert.equal(packageJson.name, "@compeso/node-red-contrib-web-push");

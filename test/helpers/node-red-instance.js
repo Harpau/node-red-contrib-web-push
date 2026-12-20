@@ -84,8 +84,43 @@ function settingsFile({ port, extraSettings }) {
 `;
 }
 
+const setFromPayload = (property) => ({ t: "set", p: property, pt: "msg", to: `payload.${property}`, tot: "msg" });
+
 /**
- * Starts Node-RED with one config node and one subscribe node on "/push".
+ * Nodes that let a test drive the devices node and the send node with HTTP
+ * requests to "/test-flow/...". An answer is the device list, what the send
+ * node wrote into msg.webPush, or the text of an error with status 422.
+ * ("/flow/..." would not do: by default the editor API owns that path.)
+ */
+function flowUnderTest() {
+  const node = (id, type, y, properties, wires) => ({ id, type, z: "tab1", name: "", x: 300, y, ...properties, wires });
+  const httpIn = (id, method, url, y, next) => node(id, "http in", y, { url, method, upload: false, swaggerDoc: "" }, [[next]]);
+  const change = (id, y, rules, next) => node(id, "change", y, { rules }, [[next]]);
+  return [
+    httpIn("in-list", "get", "/test-flow/devices", 160, "devices-list"),
+    node("devices-list", "web-push devices", 160, { config: "cfg1", action: "list" }, [["out"]]),
+
+    httpIn("in-change", "post", "/test-flow/devices", 220, "pick-change"),
+    change("pick-change", 220, [setFromPayload("action"), setFromPayload("devices")], "devices-change"),
+    node("devices-change", "web-push devices", 220, { config: "cfg1", action: "msg" }, [["out"]]),
+
+    httpIn("in-send", "post", "/test-flow/send", 280, "pick-send"),
+    change("pick-send", 280, [setFromPayload("devices"), { t: "set", p: "payload", pt: "msg", to: "Sent by the test flow", tot: "str" }], "send"),
+    node("send", "web-push send", 280, { config: "cfg1", target: "devices", devices: "", title: "Node-RED", ttl: "60", urgency: "normal" }, [["report"], ["report"]]),
+    change("report", 280, [{ t: "set", p: "payload", pt: "msg", to: "webPush", tot: "msg" }], "out"),
+
+    node("catch", "catch", 340, { scope: null, uncaught: false }, [["report-error"]]),
+    change("report-error", 340, [
+      { t: "set", p: "payload", pt: "msg", to: "error.message", tot: "msg" },
+      { t: "set", p: "statusCode", pt: "msg", to: "422", tot: "num" },
+    ], "out"),
+    node("out", "http response", 400, { statusCode: "", headers: {} }, []),
+  ];
+}
+
+/**
+ * Starts Node-RED with one config node, one subscribe node on "/push" and
+ * the nodes of flowUnderTest().
  * `extraSettings` is JavaScript source that is placed into settings.js.
  * `storeFile` is the content of a store file that exists before the start.
  */
@@ -136,6 +171,7 @@ async function startNodeRed({ redJs, extraSettings = "", code, maxNewPerHour = 1
       y: 80,
       wires: [[]],
     },
+    ...flowUnderTest(),
   ]));
   const credentials = { cfg1: { privateKey: keys.privateKey } };
   if (code) {
