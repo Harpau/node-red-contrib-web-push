@@ -118,7 +118,9 @@
     <dt>Path <span class="property-type">string</span></dt>
     <dd>Where the app is served below the HTTP node root (<code>httpNodeRoot</code>).</dd>
     <dt>App title <span class="property-type">string</span></dt>
-    <dd>Title of the page and name of the home screen app.</dd>
+    <dd>Title of the page. Devices suggest it as the name when the page is added to the home
+      screen, where it can still be changed. Home screens shorten long names: up to about 12
+      characters are usually shown in full.</dd>
     <dt>Language <span class="property-type">string</span></dt>
     <dd>Language of the page texts.</dd>
     <dt class="optional">Reg. code <span class="property-type">string</span></dt>
@@ -144,6 +146,9 @@
     <code>https://nodered.example.com/web-push/</code>. Web Push needs HTTPS (or localhost).</p>
   <p>On iPhone and iPad (iOS 16.4 or later) open the page in Safari, add it with
     <i>Share → Add to Home Screen</i> and enable notifications from the home screen app.</p>
+  <p>The app has its own icon, a white bell on red, for the home screen and the browser tab. A home
+    screen app that was added with a version before 0.4.0 keeps its icon until it is removed and
+    added again.</p>
   <p>The node status shows the number of stored subscriptions. <code>store error</code> means that
     the subscription file could not be read or written. The Node-RED log names the cause, and the
     node works again without a deploy as soon as the cause is gone.</p>

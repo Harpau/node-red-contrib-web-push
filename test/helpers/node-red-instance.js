@@ -17,6 +17,8 @@ const { createVapidKeys } = require("./fixtures");
 const packageRoot = path.resolve(__dirname, "..", "..");
 const START_TIMEOUT_MS = 60_000;
 const STOP_TIMEOUT_MS = 5_000;
+// Longer than 12 characters and with a character that HTML escapes.
+const APP_TITLE = "Workshop & Garden Alerts";
 
 /** Path of the red.js start script of an installed Node-RED, or null. */
 function findNodeRed() {
@@ -50,10 +52,12 @@ function request(port, { method = "GET", path: requestPath, headers = {}, body }
       const chunks = [];
       res.on("data", (chunk) => chunks.push(chunk));
       res.on("end", () => {
-        const text = Buffer.concat(chunks).toString("utf8");
+        const bytes = Buffer.concat(chunks);
+        const text = bytes.toString("utf8");
         resolve({
           status: res.statusCode,
           headers: res.headers,
+          bytes,
           text,
           json: () => JSON.parse(text),
         });
@@ -125,7 +129,7 @@ async function startNodeRed({ redJs, extraSettings = "", code, maxNewPerHour = 1
       name: "",
       config: "cfg1",
       path: "/push",
-      title: "Test",
+      title: APP_TITLE,
       language: "en",
       maxNewPerHour,
       x: 120,
@@ -208,6 +212,7 @@ async function startNodeRed({ redJs, extraSettings = "", code, maxNewPerHour = 1
 }
 
 module.exports = {
+  APP_TITLE,
   findNodeRed,
   startNodeRed,
 };

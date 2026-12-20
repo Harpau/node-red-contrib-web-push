@@ -118,14 +118,26 @@ the configured **Path** (default `/web-push`):
 | `GET <path>/app.js` | Page script |
 | `GET <path>/sw.js` | Service worker that shows notifications |
 | `GET <path>/manifest.webmanifest` | Web app manifest (needed on iOS) |
-| `GET <path>/icon.svg` | App icon |
+| `GET <path>/icon.svg` | App icon for browser tabs |
+| `GET <path>/icon-192.png`, `icon-512.png`, `icon-maskable-512.png` | App icons for home screens, named in the manifest |
 | `POST <path>/subscribe` | Stores a subscription |
 | `POST <path>/unsubscribe` | Removes a subscription |
 
-**App title** sets the page title and the home screen name. **Language** sets
-the page texts (English or German). A device name entered on the page is stored
-with the subscription and shown in the send results. It stays when the device
-opens the page again or when its browser renews the subscription.
+**App title** sets the page title and the name that a device suggests when the
+page is added to the home screen. The name can still be changed there. Home
+screens shorten long names: up to about 12 characters are usually shown in
+full. **Language** sets the page texts (English or German). A device name
+entered on the page is stored with the subscription and shown in the send
+results. It stays when the device opens the page again or when its browser
+renews the subscription.
+
+The app has its own icon, a white bell with a golden dot on Node-RED red, for
+the home screen and the browser tab. The icon for the iOS home screen is part
+of the page itself and needs no request of its own: Safari fetches icons
+without a login, so behind `httpNodeAuth` or a login proxy an icon file would
+not arrive, and the home screen would show the first letter of the title. A
+home screen app that was added with a version before 0.4.0 keeps its icon
+until it is removed and added again.
 
 **Reg. code** is an optional registration code of at least 8 characters. When
 it is set, a new device has to enter it on the page before it can subscribe.
@@ -264,8 +276,9 @@ reachable from the internet.
 - `httpNodeAuth` and `httpNodeMiddleware` from `settings.js` apply to all
   routes of the app. So does a login in front of Node-RED, such as a reverse
   proxy with authentication or Cloudflare Access; the page asks the browser to
-  send that login along when it fetches the manifest. Test such a login with
-  an iPhone home screen app before you rely on it.
+  send that login along when it fetches the manifest, and it carries the icon
+  for the iOS home screen in itself. Test such a login with an iPhone home
+  screen app before you rely on it.
 - The page only has to be reachable while a device subscribes. Sending does
   not need it: Node-RED connects to the push services, never the other way
   round. A tap on a notification opens its click URL, so that URL has to be
@@ -292,7 +305,8 @@ reachable from the internet.
   message, not that the device showed it.
 - iOS only delivers to home screen web apps, and the user must enable
   notifications from a tap inside the app.
-- The included app icon is an SVG; some home screens show a screenshot instead.
+- The app icon belongs to the package. The subscribe node has no setting for
+  an icon of your own.
 - The subscription store is a JSON file per config node. It is meant for
   households and small teams, not for thousands of users.
 

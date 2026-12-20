@@ -3,6 +3,7 @@
 const {
   APP_JS,
   ICON_SVG,
+  PNG_ICONS,
   renderIndexHtml,
   renderManifest,
   renderServiceWorker,
@@ -33,7 +34,7 @@ function parseMaxNewPerHour(value) {
   return Number.isInteger(parsed) && parsed >= 0 ? parsed : DEFAULT_MAX_NEW_PER_HOUR;
 }
 
-function sendText(res, contentType, body, extraHeaders = {}) {
+function sendFile(res, contentType, body, extraHeaders = {}) {
   res.set({
     "Content-Type": contentType,
     "Cache-Control": "no-cache",
@@ -170,21 +171,23 @@ module.exports = function registerWebPushSubscribeNode(RED) {
           res.redirect(301, `${requestPath}/`);
           return;
         }
-        sendText(res, "text/html; charset=utf-8", indexHtml, {
-          "Content-Security-Policy": "default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+        // Images may also be data URLs: the home screen icon for iOS is part
+        // of the page, and without "data:" the policy would refuse it.
+        sendFile(res, "text/html; charset=utf-8", indexHtml, {
+          "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; frame-ancestors 'none'",
         });
       },
       app(req, res) {
-        sendText(res, "text/javascript; charset=utf-8", APP_JS);
+        sendFile(res, "text/javascript; charset=utf-8", APP_JS);
       },
       sw(req, res) {
-        sendText(res, "text/javascript; charset=utf-8", serviceWorker);
+        sendFile(res, "text/javascript; charset=utf-8", serviceWorker);
       },
       manifest(req, res) {
-        sendText(res, "application/manifest+json; charset=utf-8", manifest);
+        sendFile(res, "application/manifest+json; charset=utf-8", manifest);
       },
       icon(req, res) {
-        sendText(res, "image/svg+xml", ICON_SVG);
+        sendFile(res, "image/svg+xml", ICON_SVG);
       },
       async subscribe(req, res) {
         if (refuseForeignPost(req, res)) {
@@ -284,6 +287,12 @@ module.exports = function registerWebPushSubscribeNode(RED) {
     http.get(`${base}/sw.js`, ...middleware, handlers.sw);
     http.get(`${base}/manifest.webmanifest`, ...middleware, handlers.manifest);
     http.get(`${base}/icon.svg`, ...middleware, handlers.icon);
+    // The handlers of the PNG icons join the others, so that closing the node
+    // removes their routes as well.
+    for (const [file, data] of Object.entries(PNG_ICONS)) {
+      handlers[file] = (req, res) => sendFile(res, "image/png", data);
+      http.get(`${base}/${file}`, ...middleware, handlers[file]);
+    }
     http.post(`${base}/subscribe`, ...middleware, handlers.subscribe);
     http.post(`${base}/unsubscribe`, ...middleware, handlers.unsubscribe);
 

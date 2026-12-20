@@ -1,6 +1,41 @@
 # Changelog
 
-## 0.3.0 (unreleased)
+## 0.4.0 (unreleased)
+
+### Added
+
+- The subscribe app has its own icon: a white bell with a golden dot on
+  Node-RED red. Until now the iOS home screen showed the first letter of the
+  title, because the package only had an SVG icon.
+  - The icon for the iOS home screen is part of the page itself, as a data URL.
+    Safari fetches icons without a login, so behind `httpNodeAuth` or a login
+    proxy an icon file would not arrive.
+  - The web app manifest names PNG icons of 192 and 512 pixels and a
+    `maskable` one, which three new routes serve: `GET <path>/icon-192.png`,
+    `GET <path>/icon-512.png` and `GET <path>/icon-maskable-512.png`.
+  - `GET <path>/icon.svg` serves the new drawing for browser tabs.
+
+  A home screen app that was added with an earlier version keeps its icon
+  until it is removed and added again.
+
+### Changed
+
+- The Content-Security-Policy of the page also allows images from data URLs
+  (`img-src 'self' data:`), which the embedded icon needs. Scripts, styles and
+  connections are restricted as before.
+- The manifest no longer names the SVG icon.
+
+## 0.3.1 (2026-12-20, not published to npm)
+
+### Fixed
+
+- The name that a device suggests when the page is added to the home screen
+  was cut after 12 characters, also in the middle of a word. The web app
+  manifest now carries the full **App title** as `short_name`, which iOS takes
+  as it is. A home screen app that was added with the cut name keeps it until
+  it is removed and added again.
+
+## 0.3.0 (2026-12-20, not published to npm)
 
 Fixes errors that a review of version 0.1.0 found. Existing subscriptions, keys
 and flows keep working. Flows that compare the status text of the send node or
