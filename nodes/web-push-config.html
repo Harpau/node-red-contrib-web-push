@@ -368,6 +368,9 @@
 </script>
 
 <style>
+  /* The line under the key button has a frame and a background of its own, so without a text it would
+     show as an empty bar. ":empty" needs the element without any content, also without white space. */
+  #web-push-config-generate-message:empty { display: none; }
   .web-push-config-devices-title { display: flex; align-items: center; gap: 8px; }
   .web-push-config-devices-summary { color: var(--red-ui-secondary-text-color, #888); margin-right: auto; }
   .web-push-config-devices { border: 1px solid var(--red-ui-secondary-border-color, #ddd); border-radius: 4px; margin-top: 6px; }

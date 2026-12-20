@@ -1,6 +1,15 @@
 # Changelog
 
-## 0.5.0 (unreleased)
+## 0.5.1 (unreleased)
+
+### Fixed
+
+- `web-push config`: the dialog showed an empty line under **Generate VAPID
+  keys**. It is the frame for the message that follows new keys, and without a
+  text it stood there as an empty bar, a dark one in a dark editor. The line
+  now appears only together with its message.
+
+## 0.5.0 (2026-12-20, not published to npm)
 
 Device management: the editor shows who subscribed, a device can be renamed,
 tested, blocked and removed, and a notification can go to single devices by
