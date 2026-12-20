@@ -6,7 +6,7 @@
       name: { value: "" },
       subject: { value: "", required: true, validate: RED.validators.regex(/^(mailto:\S+@\S+|https:\/\/\S+)$/) },
       publicKey: { value: "", required: true, validate: RED.validators.regex(/^[A-Za-z0-9_-]{80,100}$/) },
-      maxSubscriptions: { value: 1000, required: true, validate: RED.validators.number() },
+      maxSubscriptions: { value: 20, required: true, validate: RED.validators.number() },
       allowAnyEndpoint: { value: false }
     },
     credentials: {
@@ -83,7 +83,9 @@
       The private key is stored as a Node-RED credential. Browsers bind each subscription to the
       public key, so a new key pair invalidates all existing subscriptions.</dd>
     <dt>Max. subscriptions <span class="property-type">number</span></dt>
-    <dd>Upper limit for stored subscriptions. Default 1000.</dd>
+    <dd>Upper limit for stored subscriptions. Default 20. Once it is reached, new devices are
+      refused; devices that are already subscribed keep working. Set it close to the number of
+      devices you expect.</dd>
     <dt>Endpoints <span class="property-type">boolean</span></dt>
     <dd>By default only the push services of Chrome/Android, Firefox, Safari/Apple and Edge/Windows
       are accepted. This keeps crafted subscriptions from making Node-RED send requests to other hosts.</dd>

@@ -30,3 +30,28 @@ jobs:
       - run: npm test
       - run: npm audit --audit-level=moderate
       - run: npm run pack:check
+
+  # Prueft das Paket in einem echten Node-RED: Body-Parser des Editors,
+  # httpNodeMiddleware und die Antworten der Anmelde-Routen. Node-RED ist
+  # bewusst keine devDependency, damit npm ci und npm audit schlank bleiben.
+  integration:
+    name: Node-RED ${{ matrix.node-red }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Jeweils die neueste Version der beiden unterstuetzten Hauptlinien.
+        node-red: ["4", "5"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm install --no-save node-red@${{ matrix.node-red }}
+      - run: npm run test:integration
+        env:
+          # Ohne installiertes Node-RED sollen die Tests hier fehlschlagen
+          # statt uebersprungen zu werden.
+          REQUIRE_NODE_RED: "1"

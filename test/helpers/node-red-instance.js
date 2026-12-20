@@ -1,0 +1,196 @@
+"use strict";
+
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const http = require("node:http");
+const net = require("node:net");
+const os = require("node:os");
+const path = require("node:path");
+
+const { createVapidKeys } = require("./fixtures");
+
+// Starts a real Node-RED with this package installed, for the tests in
+// test/integration. Node-RED is no dependency of this package: the tests run
+// when it is installed next to it (npm install --no-save node-red) or when
+// NODE_RED_PATH names the folder of an installed node-red package.
+
+const packageRoot = path.resolve(__dirname, "..", "..");
+const START_TIMEOUT_MS = 60_000;
+const STOP_TIMEOUT_MS = 5_000;
+
+/** Path of the red.js start script of an installed Node-RED, or null. */
+function findNodeRed() {
+  const candidates = [];
+  if (process.env.NODE_RED_PATH) {
+    candidates.push(path.join(process.env.NODE_RED_PATH, "red.js"));
+  }
+  try {
+    candidates.push(require.resolve("node-red/red.js", { paths: [packageRoot] }));
+  } catch {
+    // not installed
+  }
+  return candidates.find((candidate) => fs.existsSync(candidate)) || null;
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+/** One HTTP request with full control over headers and body. */
+function request(port, { method = "GET", path: requestPath, headers = {}, body }) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: "127.0.0.1", port, method, path: requestPath, headers, agent: false }, (res) => {
+      const chunks = [];
+      res.on("data", (chunk) => chunks.push(chunk));
+      res.on("end", () => {
+        const text = Buffer.concat(chunks).toString("utf8");
+        resolve({
+          status: res.statusCode,
+          headers: res.headers,
+          text,
+          json: () => JSON.parse(text),
+        });
+      });
+      res.on("error", reject);
+    });
+    req.on("error", reject);
+    req.end(body);
+  });
+}
+
+function settingsFile({ port, extraSettings }) {
+  return `module.exports = {
+  uiPort: ${port},
+  uiHost: "127.0.0.1",
+  flowFile: "flows.json",
+  // Plain credentials file: the test keys are generated for each run.
+  credentialSecret: false,
+  telemetry: { enabled: false, updateNotification: false },
+  editorTheme: { tours: false },
+  logging: { console: { level: "info", metrics: false, audit: false } },
+  ${extraSettings}
+};
+`;
+}
+
+/**
+ * Starts Node-RED with one config node and one subscribe node on "/push".
+ * `extraSettings` is JavaScript source that is placed into settings.js.
+ */
+async function startNodeRed({ redJs, extraSettings = "", code, maxNewPerHour = 10, maxSubscriptions = 20 }) {
+  const userDir = fs.mkdtempSync(path.join(os.tmpdir(), "web-push-node-red-"));
+  const port = await freePort();
+  const keys = createVapidKeys();
+
+  // Node-RED finds modules in <userDir>/node_modules. The link makes it load
+  // this working copy the same way as an installed package.
+  const scopeDir = path.join(userDir, "node_modules", "@compeso");
+  const linkPath = path.join(scopeDir, "node-red-contrib-web-push");
+  fs.mkdirSync(scopeDir, { recursive: true });
+  fs.symlinkSync(packageRoot, linkPath, "dir");
+  fs.writeFileSync(path.join(userDir, "package.json"), JSON.stringify({
+    name: "web-push-test-user-dir",
+    private: true,
+    dependencies: { "@compeso/node-red-contrib-web-push": "*" },
+  }));
+
+  fs.writeFileSync(path.join(userDir, "flows.json"), JSON.stringify([
+    { id: "tab1", type: "tab", label: "Web Push test" },
+    {
+      id: "cfg1",
+      type: "web-push config",
+      name: "",
+      subject: "mailto:admin@example.invalid",
+      publicKey: keys.publicKey,
+      maxSubscriptions,
+      allowAnyEndpoint: false,
+    },
+    {
+      id: "sub1",
+      type: "web-push subscribe",
+      z: "tab1",
+      name: "",
+      config: "cfg1",
+      path: "/push",
+      title: "Test",
+      language: "en",
+      maxNewPerHour,
+      x: 120,
+      y: 80,
+      wires: [[]],
+    },
+  ]));
+  const credentials = { cfg1: { privateKey: keys.privateKey } };
+  if (code) {
+    credentials.sub1 = { code };
+  }
+  fs.writeFileSync(path.join(userDir, "flows_cred.json"), JSON.stringify(credentials));
+  fs.writeFileSync(path.join(userDir, "settings.js"), settingsFile({ port, extraSettings }));
+
+  let output = "";
+  const child = spawn(process.execPath, [redJs, "--userDir", userDir, "--settings", path.join(userDir, "settings.js")], {
+    cwd: userDir,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  child.stdout.on("data", (chunk) => { output += chunk; });
+  child.stderr.on("data", (chunk) => { output += chunk; });
+  const exited = new Promise((resolve) => child.once("exit", resolve));
+
+  const stop = async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGINT");
+      const timer = setTimeout(() => child.kill("SIGKILL"), STOP_TIMEOUT_MS);
+      await exited;
+      clearTimeout(timer);
+    }
+    fs.rmSync(linkPath, { force: true });
+    fs.rmSync(userDir, { recursive: true, force: true });
+  };
+
+  const deadline = Date.now() + START_TIMEOUT_MS;
+  for (;;) {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      await stop();
+      throw new Error(`Node-RED exited during start:\n${output}`);
+    }
+    try {
+      const page = await request(port, { path: "/push/" });
+      if (page.status !== 404) {
+        break;
+      }
+    } catch {
+      // not listening yet
+    }
+    if (Date.now() > deadline) {
+      await stop();
+      throw new Error(`Node-RED did not serve the subscribe page in time:\n${output}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+
+  return {
+    port,
+    userDir,
+    keys,
+    output: () => output,
+    request: (options) => request(port, options),
+    /** Subscriptions in the store file of the config node. */
+    stored() {
+      const file = path.join(userDir, "web-push", "cfg1.json");
+      return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")).subscriptions : [];
+    },
+    stop,
+  };
+}
+
+module.exports = {
+  findNodeRed,
+  startNodeRed,
+};

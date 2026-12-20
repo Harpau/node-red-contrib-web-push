@@ -7,7 +7,9 @@ const { generateVapidKeys } = require("../lib/push-client");
 const { SubscriptionStore, defaultStorePath } = require("../lib/subscription-store");
 const { validateVapidDetails } = require("../lib/vapid");
 
-const DEFAULT_MAX_SUBSCRIPTIONS = 1000;
+// Small on purpose: the subscribe page may be reachable by strangers, and
+// every stored subscription receives the notifications sent to all.
+const DEFAULT_MAX_SUBSCRIPTIONS = 20;
 
 function resolveUserDir(RED) {
   return RED.settings?.userDir || path.join(os.homedir(), ".node-red");

@@ -4,22 +4,26 @@ const { EventEmitter } = require("node:events");
 
 function createFakeHttp() {
   const routes = [];
+  // Like Express: the last callback is the handler, the ones before it are
+  // middleware, and arrays of callbacks are flattened.
+  const register = (method) => (path, ...callbacks) => {
+    const chain = callbacks.flat(Infinity);
+    routes.push({ method, path, handler: chain.at(-1), chain });
+    app._router.stack.push({ route: { path, stack: chain.map((handle) => ({ handle })) } });
+  };
+  const findRoute = (method, path) => routes.find((route) => route.method === method && route.path === path
+    && app._router.stack.some((layer) => layer.route.stack.at(-1).handle === route.handler));
   const app = {
     _router: { stack: [] },
-    get(path, ...middleware) {
-      const handler = middleware.at(-1);
-      routes.push({ method: "GET", path, handler });
-      app._router.stack.push({ route: { path, stack: [{ handle: handler }] } });
-    },
-    post(path, ...middleware) {
-      const handler = middleware.at(-1);
-      routes.push({ method: "POST", path, handler });
-      app._router.stack.push({ route: { path, stack: [{ handle: handler }] } });
-    },
+    get: register("GET"),
+    post: register("POST"),
+    /** The handler of a route that is still registered, without its middleware. */
     find(method, path) {
-      const layer = app._router.stack.find((entry) => entry.route.path === path
-        && routes.some((r) => r.method === method && r.path === path && r.handler === entry.route.stack[0].handle));
-      return layer?.route.stack[0].handle;
+      return findRoute(method, path)?.handler;
+    },
+    /** All callbacks of a route that is still registered, middleware first. */
+    chain(method, path) {
+      return findRoute(method, path)?.chain;
     },
   };
   return app;
@@ -27,6 +31,7 @@ function createFakeHttp() {
 
 function createFakeRed({ nodes = {}, settings = {} } = {}) {
   const registeredTypes = new Map();
+  const typeOptions = new Map();
   const httpNode = createFakeHttp();
   const httpAdmin = createFakeHttp();
 
@@ -53,13 +58,14 @@ function createFakeRed({ nodes = {}, settings = {} } = {}) {
       getNode(id) {
         return nodes[id] || null;
       },
-      registerType(type, constructor) {
+      registerType(type, constructor, options) {
         registeredTypes.set(type, constructor);
+        typeOptions.set(type, options);
       },
     },
   };
 
-  return { RED, registeredTypes };
+  return { RED, registeredTypes, typeOptions };
 }
 
 function createFakeResponse() {
@@ -77,10 +83,19 @@ function createFakeResponse() {
   return res;
 }
 
+const JSON_HEADERS = Object.freeze({ "content-type": "application/json" });
+
+/** A request whose body was already parsed, as behind the Node-RED editor API. */
+function createJsonRequest(body, headers = {}) {
+  return { body, _body: true, headers: { ...JSON_HEADERS, ...headers } };
+}
+
+/** A request that still has to be read from the stream. */
 function createStreamRequest(rawBody, extra = {}) {
   const req = new EventEmitter();
-  Object.assign(req, extra);
-  req.destroy = () => {};
+  Object.assign(req, { headers: { ...JSON_HEADERS } }, extra);
+  req.destroyed = false;
+  req.destroy = () => { req.destroyed = true; };
   setImmediate(() => {
     if (rawBody !== undefined) req.emit("data", Buffer.from(rawBody));
     req.emit("end");
@@ -91,5 +106,6 @@ function createStreamRequest(rawBody, extra = {}) {
 module.exports = {
   createFakeRed,
   createFakeResponse,
+  createJsonRequest,
   createStreamRequest,
 };

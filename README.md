@@ -64,10 +64,16 @@ Restart Node-RED after installation so the new nodes appear in the palette.
 
 1. Import the example flow *notify-all-devices* (Menu → Import → Examples).
 2. Open the `web push config` node, enter a subject such as
-   `mailto:admin@example.com`, click **Generate VAPID keys** and deploy.
-3. Open `https://<your-node-red>/web-push/` on each device and tap
-   **Enable notifications**.
-4. Click the inject node. Every subscribed device shows the notification.
+   `mailto:admin@example.com` and click **Generate VAPID keys**.
+3. Open the `web push subscribe` node and click **Generate** next to
+   **Reg. code**, unless only trusted devices can reach Node-RED. Note the
+   code and deploy.
+4. Open `https://<your-node-red>/web-push/` on each device, enter the
+   registration code and tap **Enable notifications**.
+5. Click the inject node. Every subscribed device shows the notification.
+
+Read [Securing the subscription page](#securing-the-subscription-page) before
+you make the page reachable from the internet.
 
 ## Nodes
 
@@ -81,7 +87,9 @@ Shared configuration node:
   generates a pair with **Generate VAPID keys**. The private key is stored as a
   Node-RED credential. Browsers bind each subscription to the public key, so a
   new key pair invalidates all existing subscriptions.
-- **Max. subscriptions**: limit for the subscription store (default 1000).
+- **Max. subscriptions**: limit for the subscription store (default 20). Once
+  it is reached, new devices are refused; devices that are already subscribed
+  keep working.
 - **Endpoints**: by default only the push services listed above are accepted.
   A subscription comes from the browser, so its endpoint is untrusted. The
   allowlist keeps a crafted subscription from making Node-RED send requests to
@@ -110,6 +118,26 @@ the configured **Path** (default `/web-push`):
 the page texts (English or German). A device name entered on the page is stored
 with the subscription and shown in the send results.
 
+**Reg. code** is an optional registration code of at least 8 characters. When
+it is set, a new device has to enter it on the page before it can subscribe.
+**New per hour** limits how many new devices may subscribe per hour (default
+10, `0` for no limit). Both are described in
+[Securing the subscription page](#securing-the-subscription-page).
+
+`POST <path>/subscribe` and `POST <path>/unsubscribe` take a JSON body and
+answer with JSON. Refusals carry an `error` text and, where the page shows its
+own message, a `reason`:
+
+| Status | Meaning |
+| --- | --- |
+| `201`, `200` | Subscription stored, or refreshed for a known device |
+| `400` | Invalid subscription or invalid JSON |
+| `403` | Registration code missing (`code-required`) or wrong (`code-invalid`), or a request from another website |
+| `413` | Body larger than 8 KB |
+| `415` | Content type is not `application/json` |
+| `429` | Too many wrong codes (`code-locked`) or too many new devices (`rate-limited`); `Retry-After` says how long to wait |
+| `507` | **Max. subscriptions** reached |
+
 Output messages:
 
 - `msg.topic`: `subscribed`, `updated` or `unsubscribed`
@@ -117,8 +145,8 @@ Output messages:
 - `msg.subscription`: the stored subscription (for `subscribed`/`updated`), for
   flows that keep their own list
 
-**Access:** anyone who can open the page can subscribe. If Node-RED is reachable
-from the internet, protect the path with `httpNodeAuth` or your reverse proxy.
+**Access:** without a registration code, anyone who can open the page can
+subscribe. See [Securing the subscription page](#securing-the-subscription-page).
 
 ### web push send
 
@@ -172,10 +200,46 @@ format (`{"web_push": 8030, "notification": {...}}`) when a click URL is known.
 Safari 18.4+ shows these messages without running the service worker. Other
 browsers pass the same JSON to the service worker of the subscribe app.
 
+## Securing the subscription page
+
+Every stored subscription receives the notifications that are sent to *All
+stored subscriptions*. So decide who may subscribe, above all when Node-RED is
+reachable from the internet.
+
+- **Registration code** (subscribe node): new devices have to enter it on the
+  page. **Generate** creates a random code; your own code needs at least 8
+  characters. Devices that are already subscribed keep working without the
+  code, also after you change it. Ten wrong codes pause the registration of
+  new devices for up to ten minutes. The node status and a warning in the log
+  show that.
+- **New per hour** (subscribe node) and **Max. subscriptions** (config node)
+  limit how many devices can be added, with or without a code. If you set
+  **Max. subscriptions** to the number of your devices, registration is closed
+  as soon as they are all subscribed.
+- The two `POST` routes only accept `application/json` that the page itself
+  sent. Requests that another website makes a visitor's browser send, such as
+  HTML forms, are refused. Without this, a website could subscribe a foreign
+  device through the browser of somebody inside your network.
+- `httpNodeAuth` and `httpNodeMiddleware` from `settings.js` apply to all
+  routes of the app. So does a login in front of Node-RED, such as a reverse
+  proxy with authentication or Cloudflare Access; the page asks the browser to
+  send that login along when it fetches the manifest. Test such a login with
+  an iPhone home screen app before you rely on it.
+- The page only has to be reachable while a device subscribes. Sending does
+  not need it: Node-RED connects to the push services, never the other way
+  round. A tap on a notification opens its click URL, so that URL has to be
+  reachable for the device.
+- Watch the output of the subscribe node. A `subscribed` message for a device
+  you do not know means that somebody else registered.
+- Start Node-RED with `NODE_ENV=production`. Otherwise its web server answers
+  malformed requests with an error page that shows file paths of the server.
+
 ## Security
 
 - The VAPID private key is only stored as a Node-RED credential. It never
   appears in messages, status texts, logs or error messages.
+- The registration code is stored as a Node-RED credential as well. It is not
+  part of exported flows and never appears in messages, status texts or logs.
 - Subscription endpoints must use `https` and, by default, a known push service.
 - Error messages name only the push service host and HTTP status, not the full
   endpoint URL (which identifies a device).

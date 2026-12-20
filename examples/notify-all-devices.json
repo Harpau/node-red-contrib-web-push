@@ -4,7 +4,7 @@
     "type": "tab",
     "label": "Web Push example",
     "disabled": false,
-    "info": "1. Open the web push config node, set the subject, click Generate VAPID keys and deploy.\n2. Open https://<your-node-red>/web-push/ on each device and enable notifications. On iPhone add the page to the home screen first.\n3. Click the inject node."
+    "info": "1. Open the web push config node, set the subject and click Generate VAPID keys.\n2. Open the web push subscribe node and generate a registration code, unless only trusted devices can reach Node-RED. Deploy.\n3. Open https://<your-node-red>/web-push/ on each device, enter the code and enable notifications. On iPhone add the page to the home screen first.\n4. Click the inject node."
   },
   {
     "id": "a1f0c2d3e4b5a602",
@@ -12,7 +12,7 @@
     "name": "Home",
     "subject": "mailto:admin@example.com",
     "publicKey": "",
-    "maxSubscriptions": 1000,
+    "maxSubscriptions": 20,
     "allowAnyEndpoint": false
   },
   {
@@ -24,6 +24,7 @@
     "path": "/web-push",
     "title": "Node-RED",
     "language": "en",
+    "maxNewPerHour": 10,
     "x": 150,
     "y": 80,
     "wires": [["a1f0c2d3e4b5a604"]]
