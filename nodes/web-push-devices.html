@@ -15,73 +15,46 @@
     label: function() {
       return this.name || "web push devices";
     },
-    outputLabels: ["devices"]
+    outputLabels: function() {
+      return this._("web-push-devices.output.devices");
+    },
+    oneditprepare: function() {
+      // msg.devices only matters for the actions that change devices.
+      const action = $("#node-input-action");
+      const showHint = function() {
+        $("#web-push-devices-hint").toggle(action.val() !== "list");
+      };
+      action.on("change", showHint);
+      showHint();
+    }
   });
 })();
 </script>
 
 <script type="text/html" data-template-name="web-push devices">
   <div class="form-row">
-    <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+    <label for="node-input-name"><i class="fa fa-tag"></i> <span data-i18n="node-red:common.label.name"></span></label>
     <input type="text" id="node-input-name">
   </div>
   <div class="form-row">
-    <label for="node-input-config"><i class="fa fa-bell"></i> Config</label>
+    <label for="node-input-config"><i class="fa fa-bell"></i> <span data-i18n="web-push-devices.label.config"></span></label>
     <input type="text" id="node-input-config">
   </div>
   <div class="form-row">
-    <label for="node-input-action"><i class="fa fa-cog"></i> Action</label>
+    <label for="node-input-action"><i class="fa fa-cog"></i> <span data-i18n="web-push-devices.label.action"></span></label>
     <select id="node-input-action">
-      <option value="list">List the devices</option>
-      <option value="remove">Remove the devices in msg.devices</option>
-      <option value="block">Block the devices in msg.devices</option>
-      <option value="unblock">Unblock the devices in msg.devices</option>
-      <option value="msg">Set by msg.action</option>
+      <option value="list" data-i18n="web-push-devices.action.list"></option>
+      <option value="remove" data-i18n="web-push-devices.action.remove"></option>
+      <option value="block" data-i18n="web-push-devices.action.block"></option>
+      <option value="unblock" data-i18n="web-push-devices.action.unblock"></option>
+      <option value="msg" data-i18n="web-push-devices.action.msg"></option>
     </select>
+    <div class="web-push-hint" id="web-push-devices-hint" data-i18n="[html]web-push-devices.hint.devices"></div>
   </div>
 </script>
 
-<script type="text/html" data-help-name="web-push devices">
-  <p>Lists the devices that subscribed with a config node, or removes, blocks and unblocks them.</p>
-  <h3>Properties</h3>
-  <dl class="message-properties">
-    <dt>Action <span class="property-type">string</span></dt>
-    <dd>What an incoming message does. With <b>Set by msg.action</b> the message chooses:
-      <code>list</code>, <code>remove</code>, <code>block</code> or <code>unblock</code>.</dd>
-  </dl>
-  <h3>Inputs</h3>
-  <dl class="message-properties">
-    <dt class="optional">devices <span class="property-type">string | array | object</span></dt>
-    <dd>For every action but <code>list</code>: the devices to change. A string holds names or ids
-      separated by commas, an array one name or id per item. Devices as this node lists them work as
-      items too, and one device alone works without an array. Names are compared without regard to
-      upper and lower case, and a name selects every device that has it. A text in the form of a
-      device id is always taken as an id. A missing or empty value is an error; it never means all
-      devices.</dd>
-    <dt class="optional">action <span class="property-type">string</span></dt>
-    <dd>Only with <b>Action: Set by msg.action</b>.</dd>
-  </dl>
-  <h3>Outputs</h3>
-  <dl class="message-properties">
-    <dt>payload <span class="property-type">array</span></dt>
-    <dd>The devices: all of them for <code>list</code>, otherwise the ones that were removed, blocked
-      or unblocked. Each has <code>id</code>, <code>name</code> (if it has one),
-      <code>endpointHost</code>, <code>blocked</code>, <code>createdAt</code>, <code>updatedAt</code>
-      (when the device last opened the page), <code>lastSuccessAt</code> (when a push service last
-      accepted a notification for it) and <code>failures</code>. When the last notifications failed,
-      <code>failures</code> counts them, and <code>lastFailureAt</code> and <code>lastError</code>
-      describe the last one.</dd>
-    <dt>webPush <span class="property-type">object</span></dt>
-    <dd><code>action</code>, and for every action but <code>list</code> also <code>unknown</code>:
-      the names and ids in <code>msg.devices</code> that matched no device.</dd>
-  </dl>
-  <h3>Details</h3>
-  <p>The devices never carry their keys or their endpoint. Times are ISO 8601 strings in UTC.</p>
-  <p>Nothing is sent to a <b>blocked</b> device, and it cannot lift the block by opening the
-    subscription page or by unsubscribing. A <b>removed</b> device that opens the page again is asked
-    for the registration code, or subscribes again at once if no code is set.</p>
-  <p>Invalid input and a subscription file that cannot be read or written raise an error that a
-    Catch node can handle; the message is not passed on.</p>
-  <p>The node status shows the result of the last message with its day and time, for example
-    <code>3 devices at 20 Dec 14:32:05</code> or <code>removed 1 at 20 Dec 14:32:05</code>.</p>
-</script>
+<style>
+  /* A short explanation below a field, in line with the field. The same rule is in every node of this package. */
+  .web-push-hint { margin: 3px 0 0 104px; font-size: 12px; line-height: 1.45; color: var(--red-ui-primary-text-color, #555); }
+  .web-push-hint code { font-size: inherit; }
+</style>

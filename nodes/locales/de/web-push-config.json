@@ -1,0 +1,86 @@
+{
+  "web-push-config": {
+    "label": {
+      "subject": "Subject",
+      "publicKey": "Öffentlicher Schlüssel",
+      "privateKey": "Privater Schlüssel",
+      "generate": "VAPID-Schlüssel erzeugen",
+      "maxSubscriptions": "Max. Geräte",
+      "endpoints": "Endpunkte",
+      "allowAnyEndpoint": "Auch andere Push-Dienste als die bekannten der Browser zulassen",
+      "devices": "Geräte"
+    },
+    "placeholder": {
+      "subject": "mailto:eigene-adresse@example.com"
+    },
+    "hint": {
+      "subject": "Kontakt für die Push-Dienste: die eigene <code>mailto:</code>-Adresse oder eine eigene <code>https:</code>-Adresse.",
+      "keys": "Die Schlüssel einmal erzeugen und dann übernehmen (deploy). Angemeldete Geräte sind an dieses Schlüsselpaar gebunden, deshalb beim Wiederherstellen oder Umziehen von Node-RED beibehalten.",
+      "maxSubscriptions": "Sind so viele Geräte angemeldet, werden neue abgewiesen. Gesperrte Geräte zählen mit.",
+      "endpoints": "Nur einschalten, wenn ein eigener Push-Dienst betrieben wird. Sonst kann eine manipulierte Anmeldung Node-RED dazu bringen, Anfragen an beliebige Rechner zu senden, auch im eigenen Netz.",
+      "devices": "Was in dieser Liste geschieht, gilt sofort, ohne Übernahme (deploy), auch wenn dieser Dialog abgebrochen wird."
+    },
+    "keys": {
+      "generated": "Neues Schlüsselpaar erzeugt. Zum Speichern übernehmen (deploy). Ein Gerät, das sich mit einem anderen Schlüssel angemeldet hat, erhält nichts, bis es die Anmeldeseite wieder geöffnet hat.",
+      "failed": "Die Schlüssel konnten nicht erzeugt werden.",
+      "replaceQuestion": "Die vorhandenen VAPID-Schlüssel ersetzen?",
+      "replaceEffect": "Nach der nächsten Übernahme (deploy) erhält kein Gerät mehr Benachrichtigungen, bis es die Anmeldeseite wieder geöffnet hat. Es erneuert seine Anmeldung dann von selbst und behält seinen Namen.",
+      "replace": "Schlüssel ersetzen",
+      "cancel": "Abbrechen"
+    },
+    "devices": {
+      "reload": "Liste neu laden",
+      "loading": "Wird geladen ...",
+      "notDeployed": "Erst nach der Übernahme (deploy) dieses Konfigurations-Nodes erscheinen hier die Geräte, die sich mit ihm angemeldet haben.",
+      "noPermission": "Die Berechtigung, die Geräte zu sehen, fehlt.",
+      "loadFailed": "Die Geräte konnten nicht geladen werden: __error__.",
+      "none": "Noch hat sich kein Gerät angemeldet.",
+      "summary": "__number__ von höchstens __max__",
+      "summaryBlocked": "__number__ von höchstens __max__, __blocked__ gesperrt",
+      "noName": "kein Name",
+      "blocked": "gesperrt",
+      "registered": "Angemeldet am __time__",
+      "registeredUnknown": "Angemeldet zu unbekannter Zeit",
+      "opened": "__registered__, zuletzt geöffnet am __time__",
+      "accepted": "Letzte Benachrichtigung vom Push-Dienst angenommen am __time__",
+      "neverAccepted": "Noch keine Benachrichtigung vom Push-Dienst angenommen",
+      "failedOnce": "Die letzte Benachrichtigung ist fehlgeschlagen am __time__: __error__",
+      "failedOften": "Die letzten __number__ Benachrichtigungen sind fehlgeschlagen, zuletzt am __time__: __error__",
+      "unknownError": "unbekannter Fehler",
+      "named": "„__name__“ (__host__)",
+      "unnamed": "ohne Namen (__host__)",
+      "rename": "Umbenennen",
+      "namePlaceholder": "Gerätename",
+      "save": "Speichern",
+      "cancel": "Abbrechen",
+      "renamed": "Umbenannt.",
+      "nameRemoved": "Der Name wurde entfernt.",
+      "test": "Test senden",
+      "testAccepted": "Testnachricht von __host__ angenommen (HTTP __status__). Das Gerät sollte sie in Kürze anzeigen.",
+      "testFailed": "Die Testnachricht für __device__ ist fehlgeschlagen: __error__.",
+      "testFailedRemoved": "Die Testnachricht für __device__ ist fehlgeschlagen: __error__. Der Push-Dienst meldet die Anmeldung als erloschen, deshalb wurde das Gerät entfernt.",
+      "testBlocked": "An ein gesperrtes Gerät wird nichts gesendet",
+      "block": "Sperren",
+      "unblock": "Entsperren",
+      "nowBlocked": "Gesperrt: An dieses Gerät wird nichts gesendet.",
+      "nowUnblocked": "Entsperrt: Das Gerät erhält wieder Benachrichtigungen.",
+      "remove": "Entfernen",
+      "removeQuestion": "Das Gerät __device__ entfernen?",
+      "removeEffect": "Es erhält keine Benachrichtigungen mehr. Öffnet es die Anmeldeseite wieder, wird es nach dem Anmeldecode gefragt, oder es meldet sich sofort wieder an, wenn kein Code gesetzt ist. Soll ein Gerät draußen bleiben, es stattdessen sperren.",
+      "removeConfirm": "Gerät entfernen",
+      "removed": "Das Gerät __device__ wurde entfernt.",
+      "readOnly": "Die Berechtigung, Geräte zu ändern, fehlt",
+      "gone": "Dieses Gerät steht nicht mehr in der Liste.",
+      "actionFailed": "Das hat nicht geklappt: __error__."
+    },
+    "error": {
+      "noPermission": "die Berechtigung dafür fehlt",
+      "noAnswer": "keine Antwort von Node-RED",
+      "http": "HTTP __status__",
+      "invalidConfig": "das Subject oder die Schlüssel dieses Konfigurations-Nodes sind ungültig",
+      "deviceBlocked": "das Gerät ist gesperrt",
+      "storeRead": "die Datei mit den Anmeldungen konnte nicht gelesen werden, siehe Node-RED-Log",
+      "storeWrite": "die Datei mit den Anmeldungen konnte nicht geschrieben werden, siehe Node-RED-Log"
+    }
+  }
+}

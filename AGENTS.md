@@ -34,6 +34,7 @@ Eigenstaendiges Node-RED npm-Paket fuer selbst gehostete Web-Push-Benachrichtigu
 - `lib/registration-guard.js`: Anmeldecode, Pause nach falschen Codes, Limit fuer neue Anmeldungen pro Stunde.
 - `nodes/web-push-config.js`: neben dem Config-Node die Routen des Editors: `POST /web-push/vapid-keys` sowie die Geraeteliste unter `/webpush-admin/:config/devices` (lesen) und `/webpush-admin/:config/devices/:device/:action` (umbenennen, sperren, entsperren, entfernen, Testnachricht). Die Oberflaeche dazu steht in `nodes/web-push-config.html`.
 - `nodes/web-push-devices.js`: dieselbe Geraeteliste fuer Flows.
+- `nodes/locales/<sprache>/`: alle Texte des Editors, je Node eine Katalogdatei `<node>.json` (Feldnamen, Hinweise unter den Feldern, Texte der Geraeteliste, Namen der Ausgaenge) und eine Hilfedatei `<node>.html`. Sprachen: `en-US` und `de`; jede andere Sprache des Editors bekommt `en-US`. Node-RED findet die Dateien ueber den Dateinamen des Nodes und benennt den Namensraum eines Katalogs nach Paket und Node-Typ. Die Hilfe steht nur hier: In der `.html`-Datei eines Nodes gaelte sie als `en-US`-Hilfe und wuerde die Sprachdateien verdecken.
 
 ## Nachrichtenregeln
 
@@ -48,6 +49,17 @@ Eigenstaendiges Node-RED npm-Paket fuer selbst gehostete Web-Push-Benachrichtigu
 - Fehlertexte, die mit `push service` beginnen, stehen nur fuer den Weg zum Push-Dienst oder dessen Antwort. Fehler auf diesem Rechner heissen anders, und ihre Ursache steht als Fehler im Node-RED-Log. Ungueltige Eingaben eines Flows (`msg.payload`, `msg.subscription`) werden nur in `msg.webPush` gemeldet, nicht im Log.
 - Der Status des Send-Nodes und des Devices-Nodes zeigt das Ergebnis der letzten Nachricht mit Tag und Uhrzeit im Format des Node-RED-Logs (`20 Dec 14:32:05`), keine Summen seit dem Deploy.
 
+## Textregeln
+
+- Jeder Text des Editors steht in beiden Sprachen, mit denselben Schluesseln, Platzhaltern und Code-Begriffen. Neue Texte in `en-US` und `de` zugleich anlegen; `test/locales.test.js` prueft das ohne Editor.
+- Laufzeittexte bleiben in jeder Sprache englisch: Status der Nodes, `msg.webPush`, Fehlertexte, Logzeilen und die Testnachricht. Flows werten sie aus. Hilfe und README sagen das.
+- Palette-Labels, Node-Namen und Begriffe des Protokolls (Subject, Tag, TTL, Urgency, Topic, Config) werden nicht uebersetzt. Die Liste der gleichlautenden Texte steht in `test/locales.test.js` (`SAME_IN_EVERY_LANGUAGE`).
+- Deutsche Texte sind unpersoenlich (kein du oder Sie) und benutzen die Begriffe von Node-RED: Uebernahme (deploy), Konfigurations-Node, Credentials, Einstellungsdatei, in der Hilfe Eigenschaften, Eingangsdaten, Ausgangsdaten und Details.
+- Die Hilfe nennt ein Feld so, wie der Dialog derselben Sprache es beschriftet. Code-Begriffe der Hilfe haben hoechstens 32 Zeichen und Eigenschaftsnamen hoechstens 24: Die Hilfe-Seitenleiste bricht beides nicht um und schneidet es bei ihrer ueblichen Breite sonst ab.
+- Hinweise unter den Feldern tragen die Klasse `web-push-hint`. Ihre Regel steht gleichlautend in allen vier `.html`-Dateien der Nodes, weil Node-RED keine gemeinsame Stildatei fuer Nodes kennt.
+- Die Geraeteliste uebersetzt die Antworten des Servers, die sie voraussichtlich zeigt (`serverError` in `nodes/web-push-config.html`). Aendert sich ein solcher Text in `nodes/web-push-config.js`, beide Stellen aendern.
+- Die README bleibt englisch. Ihr Abschnitt **Languages** nennt die deutschen Feldnamen; die Tabelle muss zu den Katalogen passen.
+
 ## Sicherheitsregeln
 
 - Der VAPID-Private-Key wird nur als Node-RED-Credential gespeichert und erscheint nie in `msg`, Status, Logs oder Fehlermeldungen.
@@ -61,6 +73,7 @@ Eigenstaendiges Node-RED npm-Paket fuer selbst gehostete Web-Push-Benachrichtigu
 - Alle Routen der Subscribe-App laufen durch `httpNodeMiddleware`, wie beim HTTP-In-Node.
 - Geraetelisten (Route des Editors, `web-push devices`, `msg.webPush.results`) enthalten nie Schluessel oder Endpunkte, nur den Host des Push-Dienstes.
 - Geraetenamen stammen von den Geraeten. Der Editor setzt sie nur als Text ein (`.text()`), nie als HTML. Ein Name ist keine Identitaet: Jedes Geraet kann jeden Namen waehlen. Ein Text in der Form einer `id` waehlt deshalb nur per `id`, nie per Name.
+- Die Uebersetzungsbibliothek des Editors (i18next) bekommt nie einen Wert wie einen Geraetenamen oder einen Fehlertext. Sie durchsucht Werte nach ihrer eigenen Syntax (`__name__`, `$t(...)`), und die Version in Node-RED 4.0 setzt dann an der falschen Stelle ein. Platzhalter fuellt der Editor-Code deshalb selbst in einem Durchgang (`tr` in `nodes/web-push-config.html`) und reicht der Bibliothek nur die Platzhalter durch.
 - Die Routen der Geraeteliste verlangen `web-push.read` (lesen) und `web-push.write` (aendern, Testnachricht). Die Schreib-Route nimmt wie die Subscribe-App nur `application/json` von der eigenen Seite an, weil Node-RED vor 4.1.20 die Herkunft von Anfragen an die Editor-API nicht prueft. Diese Pruefungen nicht ohne neuen Auftrag lockern.
 - Der Pfad der Geraeteliste (`/webpush-admin`) enthaelt den Standardpfad der Anmeldeseite (`/web-push`) nicht, damit eine Proxy-Regel fuer die Anmeldeseite die Editor-Routen nicht mit oeffnet. Nicht umbenennen.
 - Eine Sperre heben nur die Geraeteliste und der Devices-Node auf. Ein gesperrtes Geraet loest sie weder durch Abmelden noch durch ein erneuertes Abo, und wer den Platz eines gesperrten Eintrags einnimmt, ist ebenfalls gesperrt.
@@ -92,15 +105,17 @@ npm run pack:check
 
 Dieselben Pruefungen laufen in GitHub Actions (`.github/workflows/ci.yml`) mit `npm ci`, `npm test`, `npm audit --audit-level=moderate` und `npm run pack:check` auf Node.js 22, 24 und 26. Ein gruener CI-Lauf ersetzt keinen Praxistest mit echten Geraeten.
 
-Bei Aenderungen an den HTTP-Routen, am Subscribe-Node, an der Geraeteliste oder am Devices-Node zusaetzlich mit echtem Node-RED testen:
+Bei Aenderungen an den HTTP-Routen, am Subscribe-Node, an der Geraeteliste, am Devices-Node oder an den Sprachdateien zusaetzlich mit echtem Node-RED testen:
 
 ```bash
 npm install --no-save node-red
 npm run test:integration
 ```
 
-Diese Tests (`test/integration/`) starten Node-RED mit dem Paket und pruefen, was die Unit-Tests mit ihrem Node-RED-Nachbau nicht zeigen koennen: den Body-Parser des Editors, `httpNodeMiddleware`, die Antworten der Anmelde-Routen, die Rechte der Geraeteliste (`adminAuth`) sowie Devices-Node und Send-Node in einem Flow. Sie senden nichts an Push-Dienste: Die Testnachricht rufen sie nur fuer gesperrte Geraete oder ohne Schreibrecht auf. Der Flow dieser Tests liegt unter `/test-flow/...`, weil die Editor-API den Pfad `/flow/:id` belegt. Ohne installiertes Node-RED werden sie uebersprungen; `NODE_RED_PATH` kann auf den Ordner eines anderswo installierten `node-red`-Pakets zeigen. Node-RED ist bewusst keine devDependency, damit `npm ci` und `npm audit` schlank bleiben. In GitHub Actions laufen sie im Job `integration` mit Node-RED 4 und 5.
+Diese Tests (`test/integration/`) starten Node-RED mit dem Paket und pruefen, was die Unit-Tests mit ihrem Node-RED-Nachbau nicht zeigen koennen: den Body-Parser des Editors, `httpNodeMiddleware`, die Antworten der Anmelde-Routen, die Rechte der Geraeteliste (`adminAuth`), Devices-Node und Send-Node in einem Flow, die Auslieferung von Katalogen und Hilfe je Sprache sowie die Adresse der Anmeldeseite unter `httpNodeRoot`. Sie senden nichts an Push-Dienste: Die Testnachricht rufen sie nur fuer gesperrte Geraete oder ohne Schreibrecht auf. Der Flow dieser Tests liegt unter `/test-flow/...`, weil die Editor-API den Pfad `/flow/:id` belegt. Ohne installiertes Node-RED werden sie uebersprungen; `NODE_RED_PATH` kann auf den Ordner eines anderswo installierten `node-red`-Pakets zeigen. Node-RED ist bewusst keine devDependency, damit `npm ci` und `npm audit` schlank bleiben. In GitHub Actions laufen sie im Job `integration` mit Node-RED 4 und 5.
 
 Das Skript der Anmeldeseite wird in `test/client-app.test.js` gegen das echte Seitenmarkup ausgefuehrt, der Service Worker in `test/service-worker.test.js`, jeweils mit Stellvertretern fuer die Browser-Objekte. Das ersetzt keinen Test im Browser.
 
-Der Editor-Code in den `.html`-Dateien der Nodes (zum Beispiel die Geraeteliste des Config-Nodes und die Rueckfrage vor neuen VAPID-Schluesseln) laeuft in keinem automatischen Test. Aenderungen daran im echten Editor pruefen.
+`test/locales.test.js` prueft die Sprachdateien ohne Editor: gleiche Schluessel, Platzhalter und Code-Begriffe in beiden Sprachen, jeder Schluessel eines Dialogs vorhanden und benutzt, gleiche Gliederung der Hilfe, Laengen der Code-Begriffe, die Tabelle der README.
+
+Der Editor-Code in den `.html`-Dateien der Nodes (zum Beispiel die Geraeteliste des Config-Nodes und die Rueckfrage vor neuen VAPID-Schluesseln) laeuft in keinem automatischen Test. Aenderungen daran im echten Editor pruefen, auf Deutsch und auf Englisch, und mit Node-RED 4.0: Dessen aeltere Uebersetzungsbibliothek verhaelt sich anders als die von 4.1 und 5.

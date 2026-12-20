@@ -40,7 +40,7 @@ test("registry entries, runtime types and editor types are consistent", () => {
     const html = fs.readFileSync(path.join(rootDir, runtimePath.replace(/\.js$/, ".html")), "utf8");
     assert.match(html, new RegExp(`RED\\.nodes\\.registerType\\(\\s*${JSON.stringify(type)}\\s*,`));
     assert.ok(html.includes(`data-template-name="${type}"`));
-    assert.ok(html.includes(`data-help-name="${type}"`));
+    // The help is in nodes/locales, one file per language: see test/locales.test.js.
   }
 });
 

@@ -1,0 +1,59 @@
+<script type="text/html" data-help-name="web-push devices">
+  <p>Listet die Geräte auf, die sich mit einem Konfigurations-Node angemeldet haben, oder entfernt,
+    sperrt und entsperrt sie. Der Node tut in einem Flow, was die Geräteliste des
+    Konfigurations-Nodes im Editor tut.</p>
+
+  <h3>Eigenschaften</h3>
+  <dl class="message-properties">
+    <dt>Aktion <span class="property-type">string</span></dt>
+    <dd>Was eine eingehende Nachricht bewirkt. Bei <b>Durch msg.action festgelegt</b> wählt die
+      Nachricht: <code>list</code>, <code>remove</code>, <code>block</code> oder
+      <code>unblock</code>.</dd>
+  </dl>
+
+  <h3>Eingangsdaten</h3>
+  <dl class="message-properties">
+    <dt class="optional">devices <span class="property-type">string | array | object</span></dt>
+    <dd>Bei jeder Aktion außer <code>list</code>: die Geräte, die geändert werden. Eine
+      Zeichenkette enthält Namen oder IDs, durch Kommas getrennt, ein Array je Eintrag einen Namen
+      oder eine ID. Als Einträge gelten auch Geräte, wie dieser Node sie auflistet, und ein
+      einzelnes Gerät geht ohne Array. Groß- und Kleinschreibung spielt bei Namen keine Rolle, und
+      ein Name wählt jedes Gerät, das ihn trägt. Ein Text in der Form einer Geräte-ID gilt immer
+      als ID. Ein fehlender oder leerer Wert ist ein Fehler und bedeutet nie alle Geräte.</dd>
+    <dt class="optional">action <span class="property-type">string</span></dt>
+    <dd>Nur bei <b>Aktion: Durch msg.action festgelegt</b>.</dd>
+  </dl>
+
+  <h3>Ausgangsdaten</h3>
+  <dl class="message-properties">
+    <dt>payload <span class="property-type">array</span></dt>
+    <dd>Die Geräte: bei <code>list</code> alle, sonst die entfernten, gesperrten oder entsperrten.
+      Jedes hat <code>id</code>, <code>name</code> (falls vorhanden), <code>endpointHost</code>,
+      <code>blocked</code>, <code>createdAt</code>, <code>updatedAt</code> (wann das Gerät die
+      Seite zuletzt geöffnet hat), <code>lastSuccessAt</code> (wann ein Push-Dienst zuletzt eine
+      Benachrichtigung für es angenommen hat) und <code>failures</code>. Sind die letzten
+      Benachrichtigungen fehlgeschlagen, zählt <code>failures</code> sie, und
+      <code>lastFailureAt</code> und <code>lastError</code> beschreiben die letzte.</dd>
+    <dt>webPush <span class="property-type">object</span></dt>
+    <dd><code>action</code>, und bei jeder Aktion außer <code>list</code> auch
+      <code>unknown</code>: die Namen und IDs in <code>msg.devices</code>, die auf kein Gerät
+      gepasst haben.</dd>
+  </dl>
+
+  <h3>Details</h3>
+  <p>Die Geräte tragen nie ihre Schlüssel oder ihren Endpunkt. Zeiten sind ISO-8601-Zeichenketten
+    in UTC.</p>
+  <p>An ein <b>gesperrtes</b> Gerät wird nichts gesendet, und es kann die Sperre weder durch
+    Öffnen der Anmeldeseite noch durch Abmelden aufheben. Ein <b>entferntes</b> Gerät, das die
+    Seite wieder öffnet, wird nach dem Anmeldecode gefragt oder meldet sich sofort wieder an, wenn
+    kein Code gesetzt ist.</p>
+  <p><b>Fehler.</b> Eine ungültige Eingabe und eine Datei mit den Anmeldungen, die sich nicht
+    lesen oder schreiben lässt, lösen einen Fehler aus, den ein Catch-Node auffangen kann; die
+    Nachricht wird nicht weitergegeben.</p>
+  <p><b>Status.</b> <code>ready</code> nach einer Übernahme (deploy), danach das Ergebnis der
+    letzten Nachricht mit Tag und Uhrzeit, zum Beispiel
+    <code>3 devices at 20 Dec 14:32:05</code> oder <code>removed 1 at 20 Dec 14:32:05</code>.
+    Gelb bedeutet, dass nichts geändert wurde oder dass ein Name auf kein Gerät gepasst hat
+    (<code>unknown 1</code>), Rot, dass die Nachricht mit einem Fehler geendet hat.
+    <code>missing config</code>: Dem Node fehlt der Konfigurations-Node.</p>
+</script>

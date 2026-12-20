@@ -1,0 +1,29 @@
+{
+  "web-push-subscribe": {
+    "label": {
+      "config": "Config",
+      "path": "Pfad",
+      "title": "App-Titel",
+      "language": "Sprache",
+      "code": "Code",
+      "generate": "Erzeugen",
+      "maxNewPerHour": "Neue pro Stunde"
+    },
+    "placeholder": {
+      "code": "keiner"
+    },
+    "hint": {
+      "path": "Geräte öffnen die Seite über HTTPS unter:",
+      "host": "Adresse von Node-RED",
+      "title": "Titel der Seite und der Name, den ein Gerät für den Home-Bildschirm vorschlägt.",
+      "language": "Sprache der Texte auf der Seite.",
+      "code": "Neue Geräte müssen diesen Code auf der Seite eingeben. Schon angemeldete Geräte funktionieren weiter, auch nach einer Änderung des Codes.",
+      "codeOpen": "Ohne Anmeldecode kann sich jeder anmelden, der die Seite öffnen kann, und erhält dann jede Benachrichtigung, die an alle Geräte geht.",
+      "codeShort": "Der Anmeldecode braucht mindestens 8 Zeichen.",
+      "maxNewPerHour": "So viele neue Geräte dürfen sich pro Stunde anmelden. <code>0</code> bedeutet keine Grenze."
+    },
+    "output": {
+      "events": "Anmelde-Ereignisse"
+    }
+  }
+}

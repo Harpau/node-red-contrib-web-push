@@ -1,0 +1,21 @@
+{
+  "web-push-devices": {
+    "label": {
+      "config": "Config",
+      "action": "Action"
+    },
+    "action": {
+      "list": "List the devices",
+      "remove": "Remove the devices in msg.devices",
+      "block": "Block the devices in msg.devices",
+      "unblock": "Unblock the devices in msg.devices",
+      "msg": "Set by msg.action"
+    },
+    "hint": {
+      "devices": "<code>msg.devices</code> holds names or ids of devices, as for the send node. An empty value is an error and never means all devices."
+    },
+    "output": {
+      "devices": "devices"
+    }
+  }
+}

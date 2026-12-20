@@ -1,0 +1,159 @@
+<script type="text/html" data-help-name="web-push send">
+  <p>Sends a Web Push notification for each incoming message: to all devices of a config node,
+    to devices chosen by name, or to subscriptions that the flow keeps itself.</p>
+
+  <h3>Properties</h3>
+  <dl class="message-properties">
+    <dt>Send to <span class="property-type">string</span></dt>
+    <dd><b>All devices</b>: every device of the config node that is not blocked.<br>
+      <b>Devices by name</b>: only the devices named in <b>Devices</b> or in <code>msg.devices</code>.<br>
+      <b>msg.subscription</b>: subscriptions that the flow keeps itself.</dd>
+    <dt>Devices <span class="property-type">string</span></dt>
+    <dd>Only with <b>Devices by name</b>: device names or device ids, separated by commas. Names are
+      compared without regard to upper and lower case. Several devices may share a name; all of them
+      get the notification. The device list of the config node shows the names. A text in the form
+      of a device id is always taken as an id.</dd>
+    <dt>Title <span class="property-type">string</span></dt>
+    <dd>Title of the notification, unless <code>msg.payload.title</code> sets one. A notification
+      without a title is not sent.</dd>
+    <dt>Click URL <span class="property-type">string</span></dt>
+    <dd>Address that a tap on the notification opens, unless <code>msg.payload.url</code> names
+      another one. It has to be an absolute address (<code>https://...</code>) that the device can
+      reach. Left empty, a tap opens the subscription page.</dd>
+    <dt>Icon URL <span class="property-type">string</span></dt>
+    <dd>Absolute address of a small picture that is shown next to the text, unless
+      <code>msg.payload.icon</code> names another one. The device loads the picture itself, so it
+      has to be able to reach the address.</dd>
+    <dt>Tag <span class="property-type">string</span></dt>
+    <dd>A label for notifications that belong together, unless <code>msg.payload.tag</code> sets
+      one. A new notification <b>replaces the one that the device still shows</b> with the same
+      tag, instead of adding another one. With the tag <code>laundry</code>, for example, only the
+      latest state of the washing machine stays on the screen.</dd>
+    <dt>TTL (s) <span class="property-type">number</span></dt>
+    <dd>Time to live: how many seconds the push service keeps the message for a device that it
+      cannot reach, such as a phone that is switched off. After that the message is dropped.
+      <code>0</code> delivers at once or not at all. Default 86400 (one day), at most 2419200
+      (28 days).</dd>
+    <dt>Urgency <span class="property-type">string</span></dt>
+    <dd>How urgent the message is for a device that saves energy. <code>very-low</code> may wait
+      until the device charges and is on Wi-Fi, <code>low</code> until it does one of the two,
+      <code>normal</code> is delivered without either, and <code>high</code> also when the battery
+      is low. Push services and devices decide how far they follow this. Use <code>high</code>
+      for alarms and a lower value for what can wait.</dd>
+    <dt>Topic <span class="property-type">string</span></dt>
+    <dd>A label for messages that replace each other <b>while they wait at the push service</b>:
+      a device that was offline then gets only the latest message with this topic. Up to 32
+      letters, digits, <code>-</code> and <code>_</code>. Without a topic every message is
+      delivered.</dd>
+  </dl>
+  <p><b>Tag or Topic?</b> Topic works before delivery, at the push service: of several waiting
+    messages only the last one arrives. Tag works after delivery, on the device: a notification
+    takes the place of an older one on the screen. Both can be used together.</p>
+
+  <h3>Inputs</h3>
+  <dl class="message-properties">
+    <dt>payload <span class="property-type">string | number | object</span></dt>
+    <dd>A string or a number becomes the text of the notification. An object may set:
+      <ul>
+        <li><code>title</code>, <code>body</code>: title and text</li>
+        <li><code>url</code>: address that a tap opens</li>
+        <li><code>icon</code>, <code>image</code>: addresses of a small and of a large picture</li>
+        <li><code>tag</code>: see <b>Tag</b></li>
+        <li><code>badge</code>: number at the icon of the app, <code>0</code> removes it</li>
+        <li><code>silent</code>: <code>true</code> for no sound and no vibration</li>
+        <li><code>lang</code>, <code>dir</code>: language and text direction (<code>auto</code>,
+          <code>ltr</code>, <code>rtl</code>)</li>
+        <li><code>data</code>: any JSON value for the service worker</li>
+      </ul>
+      A <code>title</code>, <code>url</code>, <code>icon</code> or <code>tag</code> that the object
+      leaves out comes from the node settings. Addresses have to be absolute, and the whole
+      notification may be at most 3072 bytes.</dd>
+    <dt class="optional">devices <span class="property-type">string | array | object</span></dt>
+    <dd>Only with <b>Send to: Devices by name</b>: takes the place of <b>Devices</b>. A string holds
+      names or ids separated by commas, an array one name or id per item. Devices as the
+      <i>web push devices</i> node lists them work as items too, and one device alone works without
+      an array: with the <code>msg.payload</code> of a <i>web push subscribe</i> message the
+      notification goes to the device that just subscribed. An empty value is an error; it never
+      means all devices.</dd>
+    <dt class="optional">pushOptions <span class="property-type">object</span></dt>
+    <dd><code>ttl</code>, <code>urgency</code> and <code>topic</code> for this message, in place of
+      the node settings, for example <code>{"ttl":300,"urgency":"high"}</code>. A key that is
+      left out keeps the node setting, an empty <code>topic</code> sends the message without a
+      topic, and any other key is an error.</dd>
+    <dt class="optional">subscription <span class="property-type">object | array</span></dt>
+    <dd>Only with <b>Send to: msg.subscription</b>: one PushSubscription object or an array of
+      them, as the <i>web push subscribe</i> node puts them into <code>msg.subscription</code>.</dd>
+  </dl>
+
+  <h3>Outputs</h3>
+  <ol class="node-ports">
+    <li>Sent: at least one push service accepted the notification.</li>
+    <li>Failed: no push service accepted it, or the input was invalid.</li>
+  </ol>
+  <p>Both outputs carry the incoming message with <code>msg.webPush</code> added:</p>
+  <dl class="message-properties">
+    <dt>sent, failed <span class="property-type">number</span></dt>
+    <dd>For how many subscriptions a push service accepted the notification, and for how many
+      not.</dd>
+    <dt>results <span class="property-type">array</span></dt>
+    <dd>One entry per subscription:
+      <ul>
+        <li><code>ok</code>: <code>true</code> if the push service accepted the notification</li>
+        <li><code>endpointHost</code>: host of the push service</li>
+        <li><code>name</code>, <code>id</code>: name and id of the device. The name is missing if
+          the device has none, the id for subscriptions from <code>msg.subscription</code>.</li>
+        <li><code>statusCode</code>: HTTP status of the push service, if it answered</li>
+        <li><code>error</code>: after a failure, its reason, see below</li>
+        <li><code>expired</code>: after a failure, <code>true</code> if the push service reported
+          the subscription as gone (HTTP 404 or 410)</li>
+      </ul></dd>
+    <dt>expired <span class="property-type">array</span></dt>
+    <dd>The endpoints of the subscriptions that a push service reported as gone. Devices of the
+      config node are removed from its list at once. A flow that sends to
+      <code>msg.subscription</code> uses this to remove them from its own list.</dd>
+    <dt class="optional">unknown <span class="property-type">array</span></dt>
+    <dd>Only with <b>Devices by name</b>: the names and ids that matched no device.</dd>
+    <dt class="optional">error <span class="property-type">string</span></dt>
+    <dd>Only on the second output: why nothing was sent, for example <code>no subscriptions</code>,
+      <code>no device matches</code>, <code>all devices are blocked</code>,
+      <code>notification title is missing</code> or <code>no notification was accepted</code>.</dd>
+  </dl>
+  <p>The <code>error</code> of a result says where a notification failed:</p>
+  <ul>
+    <li><code>push service answered HTTP 404</code> or <code>410</code>: the subscription no longer
+      exists, for example because the app was removed from the device.</li>
+    <li><code>push service answered HTTP 401</code> or <code>403</code>: the push service does not
+      accept the VAPID signature. Typical causes: the keys were replaced after the device
+      subscribed (it has to open the subscription page again), the push service refuses the
+      subject, or the clock of the Node-RED machine is wrong.</li>
+    <li><code>push service answered HTTP 413</code>: the message is too large for the push
+      service. <code>429</code>: too many messages in a short time.</li>
+    <li><code>push service not reachable</code>, <code>push service timed out</code>: Node-RED did
+      not get through to the push service. Check the internet connection of the machine.</li>
+    <li>Any other text: nothing was sent for that subscription. If the cause is on this machine,
+      the Node-RED log names it.</li>
+  </ul>
+
+  <h3>Details</h3>
+  <p><b>What devices show.</b> Chrome, Edge and Firefox show title, text and <code>icon</code>;
+    Chrome and Edge show <code>image</code> as well. iPhone, iPad and Safari on the Mac show title
+    and text with the icon of the app: they ignore <code>icon</code> and <code>image</code>, and a
+    <code>tag</code> does not replace an older notification there. <code>badge</code> sets the
+    number at the icon of a home screen app, as on iPhone and iPad; where the system has no such
+    number, it is ignored.</p>
+  <p><b>Blocked devices</b> get nothing and do not appear in the results. If every device that
+    would get the message is blocked, the message goes to the second output.</p>
+  <p><b>Names are no protection.</b> A device chooses its own name on the subscription page, and
+    the device list of the config node can change it. Sending by name is a convenience: whoever
+    may subscribe can give a device any name. A device id cannot be chosen by a device.</p>
+  <p><b>Status.</b> <code>ready</code> after a deploy, then the result of the last message with
+    its day and time, written like in the Node-RED log: <code>sent 2 at 20 Dec 14:32:05</code>.
+    Green: every device was served. Yellow: some failed, as in <code>sent 1, failed 1</code>.
+    Red: all failed, as in <code>failed 2</code>, or nothing was sent, and the text says why.
+    <code>unknown 1</code> in that text means that one name matched no device.
+    <code>missing config</code> and <code>invalid config</code>: the config node is missing, or
+    its subject or keys are not valid; the Node-RED log names the reason. Status texts and error
+    texts are English in every language of the editor, so that a flow can rely on them.</p>
+  <p>The notification uses the Declarative Web Push format. Safari 18.4 and later shows it
+    directly, other browsers through the service worker of the subscription page.</p>
+</script>

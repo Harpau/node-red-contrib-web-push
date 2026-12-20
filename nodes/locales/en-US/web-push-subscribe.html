@@ -1,0 +1,90 @@
+<script type="text/html" data-help-name="web-push subscribe">
+  <p>Serves a small web app where browsers, phones and tablets subscribe to notifications, and
+    tells the flow about every subscription.</p>
+  <p><b>Protect the page.</b> Without a registration code anyone who can open the page can
+    subscribe, and then receives every notification that is sent to all devices. If Node-RED is
+    reachable from the internet, set a registration code, or protect the path with
+    <code>httpNodeAuth</code>, <code>httpNodeMiddleware</code> or a reverse proxy. The page only
+    has to be reachable while a device subscribes; delivery itself does not need it.</p>
+
+  <h3>Properties</h3>
+  <dl class="message-properties">
+    <dt>Path <span class="property-type">string</span></dt>
+    <dd>Where the page is served: at the address of Node-RED, followed by
+      <code>httpNodeRoot</code> from the settings file, the path and a <code>/</code>. With the
+      path <code>/web-push</code> and no <code>httpNodeRoot</code> that is for example
+      <code>https://example.com/web-push/</code>, and an <code>httpNodeRoot</code> of
+      <code>/api</code> moves the page to <code>/api/web-push/</code> there. The dialog shows
+      the part after the address. A path consists of letters, digits, <code>-</code> and
+      <code>_</code>, in one or more parts separated by <code>/</code>, and every subscribe node
+      needs its own. Choose it before devices subscribe: a device that subscribed under another
+      path keeps its subscription, but its home screen app and the taps on its notifications
+      lead to the old address.</dd>
+    <dt>App title <span class="property-type">string</span></dt>
+    <dd>Title of the page. Devices suggest it as the name when the page is added to the home
+      screen, where it can still be changed. Home screens shorten long names: up to about 12
+      characters are usually shown in full. A home screen app keeps the name it was added
+      with.</dd>
+    <dt>Language <span class="property-type">string</span></dt>
+    <dd>Language of the texts on the page, English or German, for all devices alike.</dd>
+    <dt class="optional">Reg. code <span class="property-type">string</span></dt>
+    <dd>Registration code, at least 8 characters. When set, a new device has to enter it on the page
+      before it can subscribe. Devices that are already subscribed keep working, also after the code
+      was changed. Ten wrong codes within ten minutes pause the registration of new devices for up
+      to ten minutes; the node status shows that. <b>Generate</b> suggests a random code. The code
+      is stored as a Node-RED credential.</dd>
+    <dt>New per hour <span class="property-type">number</span></dt>
+    <dd>How many new devices may subscribe per hour. Default 10, <code>0</code> switches the limit
+      off. Devices that are already subscribed do not count.</dd>
+  </dl>
+
+  <h3>Outputs</h3>
+  <dl class="message-properties">
+    <dt>topic <span class="property-type">string</span></dt>
+    <dd><code>subscribed</code> (new device), <code>updated</code> (a known device opened the page
+      or renewed its subscription) or <code>unsubscribed</code>.</dd>
+    <dt>payload <span class="property-type">object</span></dt>
+    <dd><code>name</code> (device name, if it has one), <code>endpointHost</code> and <code>id</code>,
+      which names the device to the <i>web push send</i> and <i>web push devices</i> nodes.</dd>
+    <dt>subscription <span class="property-type">object</span></dt>
+    <dd>The subscription as it is stored, or as it was stored before <code>unsubscribed</code>,
+      for flows that keep their own list.</dd>
+    <dt class="optional">replaces <span class="property-type">string</span></dt>
+    <dd>Only for <code>updated</code>, when the device came with a new subscription: the endpoint of
+      the subscription that this one replaces.</dd>
+  </dl>
+  <p><b><code>updated</code> comes often.</b> A subscribed device confirms its subscription every
+    time it opens the page, and each time the node sends <code>updated</code>, also when nothing
+    changed. A flow that only cares about new devices passes on messages with the topic
+    <code>subscribed</code> only, for example with a Switch node.</p>
+
+  <h3>Details</h3>
+  <p><b>Address.</b> Browsers offer notifications only on pages that were loaded over HTTPS (or
+    from <code>localhost</code>). Node-RED itself may speak HTTP when a reverse proxy or a tunnel
+    in front of it provides HTTPS. With <code>httpNodeRoot: false</code> in the settings file
+    Node-RED serves no HTTP nodes, and not this page either.</p>
+  <p><b>iPhone and iPad</b> (iOS 16.4 or later): open the page in Safari, add it with
+    <i>Share → Add to Home Screen</i> and enable notifications from the home screen app.</p>
+  <p><b>Status.</b> Green: how many devices are subscribed and how many are blocked, for example
+    <code>3 subscribed, 1 blocked</code>. <code>code required</code> at the end says that new
+    devices need the registration code.<br>
+    Yellow, <code>registration paused: wrong codes</code>: after ten wrong codes new devices cannot
+    register for up to ten minutes. Subscribed devices are not affected.<br>
+    Red, <code>missing config</code>, <code>invalid config</code>, <code>invalid path</code> or
+    <code>registration code too short</code>: the page is not served and answers
+    <code>404</code> until the setting is corrected and deployed. With
+    <code>invalid config</code> the Node-RED log names what is wrong with the subject or the keys
+    of the config node.<br>
+    Red, <code>store error</code>: the file with the subscriptions could not be read or written.
+    The Node-RED log names the cause, and the node works again without a deploy as soon as the
+    cause is gone.</p>
+  <p><b>Devices.</b> The device list in the config node shows who subscribed and lets you rename,
+    test, block and remove devices. A blocked device is told so on the page, and no message is
+    sent for its visits.</p>
+  <p><b>New VAPID keys.</b> After new keys were deployed, a device subscribes again by itself when
+    it next opens the page, and keeps its entry and name. If the browser wants a tap for that, the
+    page says so.</p>
+  <p><b>Icon.</b> The app has its own icon, a white bell on red, for the home screen and the
+    browser tab. A home screen app that was added with a version before 0.4.0 keeps its icon until
+    it is removed and added again.</p>
+</script>

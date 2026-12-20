@@ -24,6 +24,20 @@
     return groups.join("-");
   }
 
+  // The path as the runtime serves it, or null for one it refuses. Follows
+  // normalizeMountPath() in lib/http-routes.js.
+  function mountPath(value) {
+    const trimmed = String(value || "").trim().replace(/\/+$/, "");
+    const withSlash = trimmed.charAt(0) === "/" ? trimmed : "/" + trimmed;
+    return /^\/[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*$/.test(withSlash) ? withSlash : null;
+  }
+
+  // Where settings.js puts the HTTP nodes: "" by default, or a path such as "/api".
+  function httpNodeRoot() {
+    const root = RED.settings && typeof RED.settings.httpNodeRoot === "string" ? RED.settings.httpNodeRoot : "/";
+    return root.replace(/\/+$/, "");
+  }
+
   RED.nodes.registerType("web-push subscribe", {
     category: "network",
     color: "#E2D96E",
@@ -45,17 +59,39 @@
     label: function() {
       return this.name || "web push " + (this.path || "subscribe");
     },
-    outputLabels: ["subscription events"],
+    outputLabels: function() {
+      return this._("web-push-subscribe.output.events");
+    },
     oneditprepare: function() {
+      const node = this;
+      const tr = function(key) {
+        return node._("web-push-subscribe." + key);
+      };
+
+      // The address of the page, as far as the editor can know it: the host
+      // under which devices reach Node-RED may differ from the editor's.
+      const path = $("#node-input-path");
+      const showAddress = function() {
+        const mount = mountPath(path.val());
+        $("#web-push-subscribe-path-hint").toggle(mount !== null);
+        if (mount !== null) {
+          $("#web-push-subscribe-address").text("https://<" + tr("hint.host") + ">" + httpNodeRoot() + mount + "/");
+        }
+      };
+      path.on("change input", showAddress);
+      showAddress();
+
+      // Below the code: what it does, or a warning when it is missing or too short.
       const code = $("#node-input-code");
-      const warning = $("#web-push-subscribe-code-warning");
       const checkCode = function() {
         const length = String(code.val() || "").trim().length;
         const tooShort = length > 0 && length < MIN_CODE_LENGTH;
         code.toggleClass("input-error", tooShort);
-        warning.toggle(tooShort);
+        $("#web-push-subscribe-code-hint").toggle(length >= MIN_CODE_LENGTH);
+        $("#web-push-subscribe-code-open").toggle(length === 0);
+        $("#web-push-subscribe-code-warning").toggle(tooShort);
       };
-      code.on("change keyup paste", checkCode);
+      code.on("change input", checkCode);
       $("#web-push-subscribe-generate-code").on("click", function() {
         code.val(generateCode()).trigger("change");
       });
@@ -72,100 +108,48 @@
 
 <script type="text/html" data-template-name="web-push subscribe">
   <div class="form-row">
-    <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+    <label for="node-input-name"><i class="fa fa-tag"></i> <span data-i18n="node-red:common.label.name"></span></label>
     <input type="text" id="node-input-name">
   </div>
   <div class="form-row">
-    <label for="node-input-config"><i class="fa fa-bell"></i> Config</label>
+    <label for="node-input-config"><i class="fa fa-bell"></i> <span data-i18n="web-push-subscribe.label.config"></span></label>
     <input type="text" id="node-input-config">
   </div>
   <div class="form-row">
-    <label for="node-input-path"><i class="fa fa-globe"></i> Path</label>
+    <label for="node-input-path"><i class="fa fa-globe"></i> <span data-i18n="web-push-subscribe.label.path"></span></label>
     <input type="text" id="node-input-path" placeholder="/web-push">
+    <div class="web-push-hint" id="web-push-subscribe-path-hint"><span data-i18n="web-push-subscribe.hint.path"></span> <code id="web-push-subscribe-address"></code></div>
   </div>
   <div class="form-row">
-    <label for="node-input-title"><i class="fa fa-header"></i> App title</label>
+    <label for="node-input-title"><i class="fa fa-header"></i> <span data-i18n="web-push-subscribe.label.title"></span></label>
     <input type="text" id="node-input-title">
+    <div class="web-push-hint" data-i18n="web-push-subscribe.hint.title"></div>
   </div>
   <div class="form-row">
-    <label for="node-input-language"><i class="fa fa-language"></i> Language</label>
+    <label for="node-input-language"><i class="fa fa-language"></i> <span data-i18n="web-push-subscribe.label.language"></span></label>
     <select id="node-input-language">
       <option value="en">English</option>
       <option value="de">Deutsch</option>
     </select>
+    <div class="web-push-hint" data-i18n="web-push-subscribe.hint.language"></div>
   </div>
   <div class="form-row">
-    <label for="node-input-code"><i class="fa fa-key"></i> Reg. code</label>
-    <input type="text" id="node-input-code" style="width: calc(70% - 100px);" autocomplete="off" spellcheck="false" placeholder="none: anyone can subscribe">
-    <button type="button" class="red-ui-button" id="web-push-subscribe-generate-code" style="margin-left: 4px;"><i class="fa fa-refresh"></i> Generate</button>
-    <div class="form-tips" id="web-push-subscribe-code-warning" style="display: none; margin-top: 6px;">The registration code needs at least 8 characters.</div>
+    <label for="node-input-code"><i class="fa fa-key"></i> <span data-i18n="web-push-subscribe.label.code"></span></label>
+    <input type="text" id="node-input-code" style="width: calc(70% - 110px);" autocomplete="off" spellcheck="false" data-i18n="[placeholder]web-push-subscribe.placeholder.code">
+    <button type="button" class="red-ui-button" id="web-push-subscribe-generate-code" style="margin-left: 4px;"><i class="fa fa-refresh"></i> <span data-i18n="web-push-subscribe.label.generate"></span></button>
+    <div class="web-push-hint" id="web-push-subscribe-code-hint" style="display: none;" data-i18n="web-push-subscribe.hint.code"></div>
+    <div class="form-tips" id="web-push-subscribe-code-open" style="display: none; margin-top: 6px;"><i class="fa fa-exclamation-triangle"></i> <span data-i18n="web-push-subscribe.hint.codeOpen"></span></div>
+    <div class="form-tips" id="web-push-subscribe-code-warning" style="display: none; margin-top: 6px;" data-i18n="web-push-subscribe.hint.codeShort"></div>
   </div>
   <div class="form-row">
-    <label for="node-input-maxNewPerHour"><i class="fa fa-clock-o"></i> New per hour</label>
+    <label for="node-input-maxNewPerHour"><i class="fa fa-clock-o"></i> <span data-i18n="web-push-subscribe.label.maxNewPerHour"></span></label>
     <input type="number" id="node-input-maxNewPerHour" min="0">
-  </div>
-  <div class="form-tips">
-    <b>Reg. code</b>: new devices have to enter this registration code on the page. Without a code
-    anyone who can open the page can subscribe. <b>New per hour</b>: how many new devices may
-    subscribe per hour, <code>0</code> for no limit.
+    <div class="web-push-hint" data-i18n="[html]web-push-subscribe.hint.maxNewPerHour"></div>
   </div>
 </script>
 
-<script type="text/html" data-help-name="web-push subscribe">
-  <p>Serves a small web app where browsers and iPhones subscribe to notifications.</p>
-  <h3>Properties</h3>
-  <dl class="message-properties">
-    <dt>Path <span class="property-type">string</span></dt>
-    <dd>Where the app is served below the HTTP node root (<code>httpNodeRoot</code>).</dd>
-    <dt>App title <span class="property-type">string</span></dt>
-    <dd>Title of the page. Devices suggest it as the name when the page is added to the home
-      screen, where it can still be changed. Home screens shorten long names: up to about 12
-      characters are usually shown in full.</dd>
-    <dt>Language <span class="property-type">string</span></dt>
-    <dd>Language of the page texts.</dd>
-    <dt class="optional">Reg. code <span class="property-type">string</span></dt>
-    <dd>Registration code, at least 8 characters. When set, a new device has to enter it on the page
-      before it can subscribe. Devices that are already subscribed keep working, also after the code
-      was changed. Ten wrong codes pause the registration of new devices for up to ten minutes; the
-      node status shows that. The code is stored as a Node-RED credential.</dd>
-    <dt>New per hour <span class="property-type">number</span></dt>
-    <dd>How many new devices may subscribe per hour. Default 10, <code>0</code> switches the limit off.</dd>
-  </dl>
-  <h3>Outputs</h3>
-  <dl class="message-properties">
-    <dt>topic <span class="property-type">string</span></dt>
-    <dd><code>subscribed</code> (new device), <code>updated</code> (a known device opened the page
-      or renewed its subscription) or <code>unsubscribed</code>.</dd>
-    <dt>payload <span class="property-type">object</span></dt>
-    <dd><code>name</code> (device name, if it has one), <code>endpointHost</code> and <code>id</code>,
-      which names the device to the <i>web push send</i> and <i>web push devices</i> nodes.</dd>
-    <dt>subscription <span class="property-type">object</span></dt>
-    <dd>The subscription as it is stored, or as it was stored before <code>unsubscribed</code>,
-      for flows that keep their own list.</dd>
-    <dt class="optional">replaces <span class="property-type">string</span></dt>
-    <dd>Only for <code>updated</code>, when the device came with a new subscription: the endpoint of
-      the subscription that this one replaces.</dd>
-  </dl>
-  <h3>Details</h3>
-  <p>The app is served on the Node-RED HTTP node server below <b>Path</b>, for example
-    <code>https://nodered.example.com/web-push/</code>. Web Push needs HTTPS (or localhost).</p>
-  <p>On iPhone and iPad (iOS 16.4 or later) open the page in Safari, add it with
-    <i>Share → Add to Home Screen</i> and enable notifications from the home screen app.</p>
-  <p>The app has its own icon, a white bell on red, for the home screen and the browser tab. A home
-    screen app that was added with a version before 0.4.0 keeps its icon until it is removed and
-    added again.</p>
-  <p>The node status shows how many devices are subscribed, how many are blocked and whether a
-    registration code is required, for example <code>3 subscribed, 1 blocked, code required</code>.
-    <code>store error</code> means that the subscription file could not be read or written. The
-    Node-RED log names the cause, and the node works again without a deploy as soon as the cause is
-    gone.</p>
-  <p>The device list in the config node shows who subscribed and lets you rename, test, block and
-    remove devices. A blocked device is told so on the page, and no message is sent for its visits.</p>
-  <p>After new VAPID keys were deployed, a device subscribes again by itself when it next opens
-    the page, and keeps its entry and name. If the browser wants a tap for that, the page says so.</p>
-  <p>Without a registration code anyone who can open the page can subscribe and then receives every
-    notification that is sent to all devices. If Node-RED is reachable from the internet, set a
-    registration code, or protect the path with <code>httpNodeAuth</code>,
-    <code>httpNodeMiddleware</code> or a reverse proxy. Delivery itself does not need the page to be
-    reachable.</p>
-</script>
+<style>
+  /* A short explanation below a field, in line with the field. The same rule is in every node of this package. */
+  .web-push-hint { margin: 3px 0 0 104px; font-size: 12px; line-height: 1.45; color: var(--red-ui-primary-text-color, #555); }
+  .web-push-hint code { font-size: inherit; }
+</style>
