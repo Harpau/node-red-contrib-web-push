@@ -98,9 +98,35 @@ test("serves the web app with the public key and escaped title", async () => {
   const manifest = JSON.parse((await call(RED.httpNode.find("GET", "/push/manifest.webmanifest"), {})).body);
   assert.equal(manifest.display, "standalone");
   assert.equal(manifest.start_url, "./");
+  assert.equal(manifest.name, "Haus <Alarm>");
 
   const redirect = await call(RED.httpNode.find("GET", "/push/"), { originalUrl: "/root/push?x=1" });
   assert.equal(redirect.redirectedTo, "/root/push/");
+});
+
+test("the manifest names the home screen app by the full app title", async () => {
+  const manifestFor = async (title) => {
+    const { RED } = setup({ subscribeConfig: { title } });
+    const response = await call(RED.httpNode.find("GET", "/push/manifest.webmanifest"), {});
+    assert.match(response.headers["Content-Type"], /application\/manifest\+json/);
+    return JSON.parse(response.body);
+  };
+
+  // iOS suggests short_name as the name on the home screen, so it must not
+  // be a cut version of the title: 12 characters of this one end mid-word.
+  const long = "Workshop & Garden Alerts";
+  const manifest = await manifestFor(long);
+  assert.equal(manifest.name, long);
+  assert.equal(manifest.short_name, long);
+
+  const veryLong = "Status of the heating, the garden and the workshop at home";
+  assert.equal((await manifestFor(veryLong)).short_name, veryLong);
+
+  // Surrounding white space is dropped, and an empty title falls back to the default.
+  assert.equal((await manifestFor("  Workshop Alerts  ")).short_name, "Workshop Alerts");
+  const fallback = await manifestFor("   ");
+  assert.equal(fallback.name, "Node-RED");
+  assert.equal(fallback.short_name, "Node-RED");
 });
 
 test("stores a subscription posted by the app and emits an event", async () => {

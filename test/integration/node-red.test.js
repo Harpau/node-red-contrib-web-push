@@ -6,7 +6,7 @@ const path = require("node:path");
 const test = require("node:test");
 
 const { createSubscription } = require("../helpers/fixtures");
-const { findNodeRed, startNodeRed } = require("../helpers/node-red-instance");
+const { APP_TITLE, findNodeRed, startNodeRed } = require("../helpers/node-red-instance");
 
 // These tests run the package inside a real Node-RED, because the points they
 // cover depend on how Node-RED handles requests before the nodes see them:
@@ -74,6 +74,11 @@ for (const variant of VARIANTS) {
       const page = (await instance.request({ path: "/push/" })).text;
       assert.match(page, /<link rel="manifest" href="manifest\.webmanifest" crossorigin="use-credentials">/);
       assert.match(page, /"codeRequired":true/);
+      assert.match(page, /<title>Workshop &amp; Garden Alerts<\/title>/);
+      // iOS suggests short_name as the name of the home screen app.
+      const manifest = JSON.parse((await instance.request({ path: "/push/manifest.webmanifest" })).text);
+      assert.equal(manifest.name, APP_TITLE);
+      assert.equal(manifest.short_name, APP_TITLE);
       assert.equal(instance.stored().length, 0);
     });
 

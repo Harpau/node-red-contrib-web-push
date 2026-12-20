@@ -1,6 +1,16 @@
 # Changelog
 
-## 0.3.0 (unreleased)
+## 0.3.1 (unreleased)
+
+### Fixed
+
+- The name that a device suggests when the page is added to the home screen
+  was cut after 12 characters, also in the middle of a word. The web app
+  manifest now carries the full **App title** as `short_name`, which iOS takes
+  as it is. A home screen app that was added with the cut name keeps it until
+  it is removed and added again.
+
+## 0.3.0 (2026-12-20, not published to npm)
 
 Fixes errors that a review of version 0.1.0 found. Existing subscriptions, keys
 and flows keep working. Flows that compare the status text of the send node or

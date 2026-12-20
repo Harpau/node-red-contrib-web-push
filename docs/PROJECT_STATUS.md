@@ -1,6 +1,6 @@
 # Projektstatus
 
-Stand: 2026-12-20, Version 0.3.0 (unveroeffentlicht). Die Versionen 0.1.0 und 0.2.0 wurden nicht auf npm veroeffentlicht.
+Stand: 2026-12-20, Version 0.3.1 (unveroeffentlicht). Die Versionen 0.1.0, 0.2.0 und 0.3.0 wurden nicht auf npm veroeffentlicht.
 
 ## Entscheidungen
 
@@ -31,30 +31,39 @@ Stand: 2026-12-20, Version 0.3.0 (unveroeffentlicht). Die Versionen 0.1.0 und 0.
 - Rueckfrage vor neuen VAPID-Schluesseln: `RED.notify` mit `modal`, sobald eines der beiden Schluesselfelder Inhalt hat. Ein gespeicherter privater Schluessel erscheint im Dialog als Platzhalter und zaehlt deshalb als Inhalt.
 - Bekannte Einschraenkung: Schlaegt das Schreiben der Abo-Datei fehl, bleibt die Aenderung bis zum Neustart im Arbeitsspeicher. Ein Geraet, dessen Anmeldung mit 500 beantwortet wurde, erhaelt bis dahin trotzdem Nachrichten, und sein naechster Versuch zaehlt als Auffrischen.
 
+### Name auf dem Home-Bildschirm (0.3.1)
+
+- Das Manifest trug als `short_name` die ersten 12 Zeichen des App title. iOS schlaegt beim Hinzufuegen zum Home-Bildschirm genau diesen Wert vor und uebernimmt ihn unveraendert, also auch mitten im Wort abgeschnitten. Grundlage: ein Bildschirmfoto des Projektinhabers mit einem Vorschlag von genau 12 Zeichen und der WebKit-Fehlerbericht 182261, nach dem Safari den Namen aus `short_name` nimmt.
+- `short_name` ist jetzt der volle App title. Das Paket kuerzt nicht selbst: Ein sinnvoller Kurzname laesst sich nicht errechnen, der Name ist im Dialog des Geraets aenderbar, und Home-Bildschirme kuerzen lange Namen selbst. Eine eigene Einstellung fuer den Kurznamen gibt es nicht.
+- Ein schon hinzugefuegtes Symbol auf dem Home-Bildschirm behaelt seinen Namen, bis es entfernt und neu hinzugefuegt wird.
+
 ## Testnachweise
 
-- `npm test`: 112 Tests fuer Validierung, Store, Payload, Anmeldeschutz, HTTP-Hilfen und alle drei Nodes. Darunter sind Tests mit echter `web-push`-Bibliothek (VAPID-Signatur geprueft, Payload mit `http_ece` entschluesselt, lokale Fehler von Netzwerkfehlern unterschieden) sowie `test/client-app.test.js` und `test/service-worker.test.js`, die das Skript der Anmeldeseite und den Service Worker ausfuehren, mit Stellvertretern fuer die Browser-Objekte.
+- `npm test`: 113 Tests fuer Validierung, Store, Payload, Anmeldeschutz, HTTP-Hilfen und alle drei Nodes. Darunter sind Tests mit echter `web-push`-Bibliothek (VAPID-Signatur geprueft, Payload mit `http_ece` entschluesselt, lokale Fehler von Netzwerkfehlern unterschieden) sowie `test/client-app.test.js` und `test/service-worker.test.js`, die das Skript der Anmeldeseite und den Service Worker ausfuehren, mit Stellvertretern fuer die Browser-Objekte.
 - `npm run test:integration`: 17 Tests mit echtem Node-RED als Prozess, mit gemeinsamem und mit eigenem Editor-Pfad sowie mit einer defekten Abo-Datei. Gruen mit Node-RED 4.0.0, 4.1.18, 4.1.20 und 5.0.12. Gegenprobe zu 0.2.0: Gegen den Stand 0.1.0 schlugen alle damaligen 16 fehl.
 - Gegenprobe zu 0.3.0: 31 einzelne Korrekturen wurden in einer Kopie zurueckgenommen. Jede laesst mindestens einen Test fehlschlagen.
+- Gegenprobe zu 0.3.1: Mit der alten Kuerzung und ohne `short_name` schlaegt der neue Unit-Test fehl, mit der alten Kuerzung auch der Integrationstest in echtem Node-RED.
+- Einmalige Pruefungen zu 0.3.1 mit Node-RED 5.0.12 und 4.1.20 (Skripte liegen nicht im Repository): Chromium liest das Manifest ohne Fehler, `name` und `short_name` sind der volle Titel. Update von der Paketdatei 0.3.0 auf die Paketdatei 0.3.1: Unter 0.3.0 traegt das Manifest den gekuerzten Namen, unter 0.3.1 den vollen Titel. Flow und Abo-Datei bleiben unveraendert, keine Warnungen oder Fehler im Log.
 - Einmalige Pruefungen zu 0.3.0 (Skripte liegen nicht im Repository):
   - Rueckfrage vor neuen VAPID-Schluesseln im Editor in Chromium mit Node-RED 5.0.12, 4.1.20 und 4.0.0: Abbrechen behaelt die Schluessel, Ersetzen liefert ein zusammengehoeriges Paar, neuer Config-Node ohne Rueckfrage, Deploy.
   - Send-Node mit Node-RED 5.0.12 und 4.1.20 gegen einen Push-Dienst auf demselben Rechner ueber HTTPS: Status und Fehlertexte, Zeitangabe wie im Log desselben Laufs, entschluesselte Nutzlast mit `app_badge` an beiden Stellen, abgelaufenes Abo entfernt, unbrauchbarer Eintrag im Store, Schluessel mit `=`, Schluessel aus zwei Paaren.
   - Update von der Paketdatei 0.2.0 auf die Paketdatei 0.3.0 mit Node-RED 5.0.12 und 4.1.20, ohne Versand: Flow und Abo-Datei bleiben unveraendert, keine Warnungen oder Fehler im Log, Status beider Nodes im Editor. Unter 0.2.0 ging der Geraetename beim Auffrischen verloren und Chrome Beta wurde abgewiesen, unter 0.3.0 bleibt der Name und Chrome Beta meldet sich an. Ein unter 0.2.0 verlorener Name kommt nicht von selbst zurueck, sondern erst nach Abmelden und erneutem Anmelden mit Name. Ausserdem: defekte Abo-Datei beiseitegelegt, Schluessel aus zwei Paaren, Schluessel mit `=` und Leerraum.
 - Einmalige Pruefungen zu 0.2.0 in Chromium mit Node-RED 5.0.12 (Skripte liegen nicht im Repository): Anmeldeseite mit ersetzten Push-Schnittstellen des Browsers (Code-Abfrage, Meldungen, Anmelden, erneutes Oeffnen, Abmelden, Anfragen einer fremden Seite), Dialog und Hilfe des Subscribe-Nodes im Editor (Code erzeugen, Warnung bei kurzem Code, Deploy, alter Flow ohne die neuen Felder), Manifest hinter `httpNodeAuth` (mit dem Attribut geladen, ohne es nicht).
+- Rueckmeldung des Projektinhabers vom 2026-12-20 zu 0.3.0: Auf seinem iPhone bleibt der Geraetename nach erneutem Oeffnen der App erhalten, und die Zahl am App-Symbol erscheint. Die iOS-Version ist nicht genannt. Sein Bildschirmfoto des Dialogs "Zum Home-Bildschirm" zeigt den Schalter "Als Web-App oeffnen", den es ab iOS 26 gibt.
 - Rueckmeldung des Projektinhabers vom 2026-12-20 zu 0.2.0: Mit seinem iPhone als Home-Bildschirm-App funktioniert es, mit einem Login vor der Seite.
 - Version 0.1.0: lokaler Praxistest mit Node-RED 5.0.12 und Versand an einen lokalen Test-Push-Dienst.
 
 Grenzen dieser Nachweise:
 
-- Kein Test von 0.3.0 mit echten Geraeten und keine echte Zustellung ueber die Push-Dienste. Die Zahl am App-Symbol unter Safari 26 und die Anmeldung mit Chrome Beta, Dev oder Canary stuetzen sich auf den Quelltext von WebKit und Chromium, nicht auf einen Versuch.
-- Firefox und Safari auf dem Mac sind nicht geprueft, iOS nur durch die genannte Rueckmeldung.
+- Echte Geraete: nur das iPhone des Projektinhabers, siehe Rueckmeldungen. Der vorgeschlagene Name im Dialog "Zum Home-Bildschirm" ist mit 0.3.1 noch nicht auf einem Geraet geprueft. Die Anmeldung mit Chrome Beta, Dev oder Canary stuetzt sich auf den Quelltext von Chromium, nicht auf einen Versuch.
+- Firefox und Safari auf dem Mac sind nicht geprueft.
 - Die Rueckfrage im Editor ist in Chromium geprueft, nicht in anderen Browsern.
 
 ## Offen
 
-- Praxistest von 0.3.0 mit echten Geraeten: Geraetename nach erneutem Oeffnen der Seite, Zahl am App-Symbol unter iOS 26, Anmeldung mit Chrome Beta.
+- Praxistest mit echten Geraeten: vorgeschlagener Name beim Hinzufuegen zum Home-Bildschirm (0.3.1), Anmeldung mit Chrome Beta.
 - npm-Publish und Eintrag auf flows.nodered.org: nur nach Freigabe. Vorher entscheiden, ob das Repository oeffentlich wird (Links in `package.json`, Herkunftsnachweis).
-- PNG-Icons fuer den iOS-Home-Bildschirm (derzeit nur SVG).
+- PNG-Icons fuer den iOS-Home-Bildschirm (derzeit nur SVG). iOS zeigt stattdessen den ersten Buchstaben des Titels auf der Farbe aus `theme_color` (Bildschirmfoto vom 2026-12-20).
 - Aenderungen am Store zuruecknehmen, wenn das Schreiben der Datei fehlschlaegt (siehe bekannte Einschraenkung oben).
 
 Aus der Revision vom 2026-12-20 sind diese Pakete offen. Die Kuerzel stammen aus dem Revisionsbericht, der ausserhalb des Repositorys liegt. Paket 2 (Absichern) ist mit 0.2.0 erledigt, Paket 3 (Fehler beheben: F1 bis F5, F8, F10) mit 0.3.0.

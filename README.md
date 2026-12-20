@@ -122,10 +122,13 @@ the configured **Path** (default `/web-push`):
 | `POST <path>/subscribe` | Stores a subscription |
 | `POST <path>/unsubscribe` | Removes a subscription |
 
-**App title** sets the page title and the home screen name. **Language** sets
-the page texts (English or German). A device name entered on the page is stored
-with the subscription and shown in the send results. It stays when the device
-opens the page again or when its browser renews the subscription.
+**App title** sets the page title and the name that a device suggests when the
+page is added to the home screen. The name can still be changed there. Home
+screens shorten long names: up to about 12 characters are usually shown in
+full. **Language** sets the page texts (English or German). A device name
+entered on the page is stored with the subscription and shown in the send
+results. It stays when the device opens the page again or when its browser
+renews the subscription.
 
 **Reg. code** is an optional registration code of at least 8 characters. When
 it is set, a new device has to enter it on the page before it can subscribe.
@@ -292,7 +295,8 @@ reachable from the internet.
   message, not that the device showed it.
 - iOS only delivers to home screen web apps, and the user must enable
   notifications from a tap inside the app.
-- The included app icon is an SVG; some home screens show a screenshot instead.
+- The included app icon is an SVG; some home screens, such as iOS, show the
+  first letter of the title or a screenshot instead.
 - The subscription store is a JSON file per config node. It is meant for
   households and small teams, not for thousands of users.
 

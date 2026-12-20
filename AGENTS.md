@@ -25,7 +25,7 @@ Eigenstaendiges Node-RED npm-Paket fuer selbst gehostete Web-Push-Benachrichtigu
 - `lib/subscriptions.js`: Pruefung eingehender Subscriptions, Allowlist der Push-Dienste.
 - `lib/subscription-store.js`: JSON-Datei je Config-Node unter `<userDir>/web-push/`. Ein Auffrischen oder Ersetzen behaelt, was die Anfrage nicht mitbringt (Geraetename). Eine Datei, die sich nicht als Store lesen laesst, wird nach `<datei>.broken-<zeit>` umbenannt.
 - `lib/notification.js`: Payload im Declarative-Web-Push-Format, TTL/Urgency/Topic. Die Zahl am App-Symbol steht als `app_badge` in `notification` (Safari 18.4 bis 18.6) und daneben (ab Safari 26).
-- `lib/client-assets.js`: Seite, Service Worker, Manifest und Icon der Subscribe-App.
+- `lib/client-assets.js`: Seite, Service Worker, Manifest und Icon der Subscribe-App. `short_name` im Manifest ist der volle App title, weil iOS ihn unveraendert als Namen fuer den Home-Bildschirm vorschlaegt; nicht automatisch kuerzen.
 - `lib/http-routes.js`: Pfadpruefung, Body-Parsing mit Groessenlimit, Pruefung von Content-Type und Herkunft der POST-Anfragen, `httpNodeMiddleware`, Entfernen der Routen beim Schliessen.
 - `lib/registration-guard.js`: Anmeldecode, Pause nach falschen Codes, Limit fuer neue Anmeldungen pro Stunde.
 
