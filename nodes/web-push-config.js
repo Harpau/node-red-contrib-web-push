@@ -3,20 +3,73 @@
 const os = require("node:os");
 const path = require("node:path");
 
-const { generateVapidKeys } = require("../lib/push-client");
-const { SubscriptionStore, defaultStorePath } = require("../lib/subscription-store");
+const { buildTestNotification, deliver, requestOptions } = require("../lib/delivery");
+const { describeDevice, describeDevices } = require("../lib/devices");
+const { isCrossSiteRequest, isJsonRequest, readJsonBody } = require("../lib/http-routes");
+const { generateVapidKeys, sendPush } = require("../lib/push-client");
+const {
+  ID_PATTERN,
+  SubscriptionStore,
+  defaultStorePath,
+  describeStoreError,
+} = require("../lib/subscription-store");
+const { cleanDeviceName } = require("../lib/subscriptions");
 const { normalizeVapidKey, validateVapidDetails } = require("../lib/vapid");
 
 // Small on purpose: the subscribe page may be reachable by strangers, and
 // every stored subscription receives the notifications sent to all.
 const DEFAULT_MAX_SUBSCRIPTIONS = 20;
 
+// The routes of the device list. The name does not contain the default path
+// of the subscribe page ("/web-push"): a proxy rule that opens that page to
+// the internet must not open these routes along with it.
+const DEVICES_ROUTE = "/webpush-admin/:config/devices";
+const DEVICE_ACTION_ROUTE = `${DEVICES_ROUTE}/:device/:action`;
+
 function resolveUserDir(RED) {
   return RED.settings?.userDir || path.join(os.homedir(), ".node-red");
 }
 
+function httpError(statusCode, message) {
+  return Object.assign(new Error(message), { statusCode });
+}
+
+/**
+ * What the device list can do to one device. Each returns the answer for
+ * the editor, or null when the store has no device with this id.
+ */
+const DEVICE_ACTIONS = Object.freeze({
+  async rename(node, deviceId, body) {
+    if (typeof body?.name !== "string") {
+      throw httpError(400, "name must be a string");
+    }
+    const entry = await node.store.rename(deviceId, cleanDeviceName(body.name));
+    return entry ? { device: describeDevice(entry) } : null;
+  },
+  async block(node, deviceId) {
+    const [entry] = await node.store.setBlocked([deviceId], true);
+    return entry ? { device: describeDevice(entry) } : null;
+  },
+  async unblock(node, deviceId) {
+    const [entry] = await node.store.setBlocked([deviceId], false);
+    return entry ? { device: describeDevice(entry) } : null;
+  },
+  async remove(node, deviceId) {
+    const [entry] = await node.store.removeByIds([deviceId]);
+    return entry ? { removed: describeDevice(entry) } : null;
+  },
+  test(node, deviceId) {
+    return node.sendTestNotification(deviceId);
+  },
+});
+
 module.exports = function registerWebPushConfigNode(RED, dependencies = {}) {
   const createKeys = dependencies.generateVapidKeys || generateVapidKeys;
+  const send = dependencies.sendPush || sendPush;
+  const now = dependencies.now || (() => new Date());
+  // The config nodes that are running, so that a route can tell them from
+  // any other node with the id it was called with.
+  const configNodes = new WeakSet();
 
   function WebPushConfigNode(config) {
     RED.nodes.createNode(this, config);
@@ -45,6 +98,62 @@ module.exports = function registerWebPushConfigNode(RED, dependencies = {}) {
     });
 
     this.subscriptionOptions = () => ({ allowAnyEndpoint: this.allowAnyEndpoint });
+
+    /**
+     * Sends a fixed test notification to one device of the store. Resolves
+     * with what the push service said, or with null for an unknown device.
+     * Rejects with an error carrying `statusCode` when nothing can be sent.
+     */
+    this.sendTestNotification = async (deviceId) => {
+      const entry = await this.store.getById(deviceId);
+      if (!entry) {
+        return null;
+      }
+      if (this.problems.length > 0) {
+        throw httpError(409, "web-push config is invalid");
+      }
+      if (entry.blocked === true) {
+        throw httpError(409, "device is blocked");
+      }
+
+      const { notification, sendOptions } = buildTestNotification(now());
+      const outcome = await deliver({
+        subscription: entry,
+        notification,
+        options: requestOptions(sendOptions, this.getVapidDetails()),
+        subscriptionOptions: this.subscriptionOptions(),
+        send,
+      });
+      // As in the send node: what fails on this machine goes to the log.
+      const localCause = outcome.localProblem || (outcome.invalid ? outcome.result.error : undefined);
+      if (localCause) {
+        this.error(`test notification failed before sending: ${localCause}`);
+      }
+
+      let removed = false;
+      if (outcome.expired) {
+        removed = (await this.store.remove([entry.endpoint])) > 0;
+      } else {
+        await this.store.recordDeliveries([
+          { endpoint: entry.endpoint, ok: outcome.result.ok, error: outcome.result.error },
+        ]);
+      }
+      const answer = { ok: outcome.result.ok, endpointHost: outcome.result.endpointHost, removed };
+      for (const key of ["statusCode", "error"]) {
+        if (outcome.result[key] !== undefined) {
+          answer[key] = outcome.result[key];
+        }
+      }
+      return answer;
+    };
+
+    configNodes.add(this);
+    this.on("close", (done) => {
+      configNodes.delete(this);
+      // Delivery times wait for a write of their own. The node that takes
+      // over reads the file, so they have to be in it by then.
+      Promise.resolve(this.store.close?.()).then(() => done(), () => done());
+    });
   }
 
   RED.nodes.registerType("web-push config", WebPushConfigNode, {
@@ -53,20 +162,94 @@ module.exports = function registerWebPushConfigNode(RED, dependencies = {}) {
     },
   });
 
+  if (!RED.httpAdmin || typeof RED.httpAdmin.post !== "function") {
+    return;
+  }
+
+  const needsPermission = (permission) => (RED.auth?.needsPermission
+    ? RED.auth.needsPermission(permission)
+    : (req, res, next) => next());
+
   // Editor helper: generates a fresh VAPID key pair. The editor stores the
   // private key as a credential when the flow is deployed.
-  if (RED.httpAdmin && typeof RED.httpAdmin.post === "function") {
-    const permission = RED.auth?.needsPermission
-      ? RED.auth.needsPermission("flows.write")
-      : (req, res, next) => next();
+  RED.httpAdmin.post("/web-push/vapid-keys", needsPermission("flows.write"), async (req, res) => {
+    try {
+      const keys = await createKeys();
+      res.json({ publicKey: keys.publicKey, privateKey: keys.privateKey });
+    } catch {
+      res.status(500).json({ error: "key generation failed" });
+    }
+  });
 
-    RED.httpAdmin.post("/web-push/vapid-keys", permission, async (req, res) => {
-      try {
-        const keys = await createKeys();
-        res.json({ publicKey: keys.publicKey, privateKey: keys.privateKey });
-      } catch {
-        res.status(500).json({ error: "key generation failed" });
+  /** The running config node a route was called for, or null. */
+  const configNodeOf = (req) => {
+    const node = RED.nodes.getNode(req.params?.config);
+    return node && configNodes.has(node) ? node : null;
+  };
+
+  const reportStoreError = (node, res, message) => (error) => {
+    node.error(`subscription store: ${describeStoreError(error)}`);
+    res.status(500).json({ error: message });
+  };
+
+  // The device list of the editor. It shows names, push service hosts and
+  // times, never keys or endpoints.
+  RED.httpAdmin.get(DEVICES_ROUTE, needsPermission("web-push.read"), async (req, res) => {
+    const node = configNodeOf(req);
+    if (!node) {
+      res.status(404).json({ error: "config node not found" });
+      return;
+    }
+    try {
+      const devices = describeDevices(await node.store.list());
+      res.set({ "Cache-Control": "no-store" });
+      res.json({ devices, maxSubscriptions: node.maxSubscriptions });
+    } catch (error) {
+      reportStoreError(node, res, "subscription store could not be read")(error);
+    }
+  });
+
+  // Changes one device. Like the POST routes of the subscribe page, this
+  // only takes JSON that a page of this server sent. Node-RED 4.1.20 and 5
+  // check where a request to the admin API comes from; 4.0 does not.
+  RED.httpAdmin.post(DEVICE_ACTION_ROUTE, needsPermission("web-push.write"), async (req, res) => {
+    if (isCrossSiteRequest(req)) {
+      res.status(403).json({ error: "cross-site request rejected" });
+      return;
+    }
+    if (!isJsonRequest(req)) {
+      res.status(415).json({ error: "content type must be application/json" });
+      return;
+    }
+    const node = configNodeOf(req);
+    if (!node) {
+      res.status(404).json({ error: "config node not found" });
+      return;
+    }
+    const action = Object.hasOwn(DEVICE_ACTIONS, req.params.action) ? DEVICE_ACTIONS[req.params.action] : null;
+    if (!action) {
+      res.status(404).json({ error: "unknown action" });
+      return;
+    }
+    const deviceId = req.params.device;
+    if (typeof deviceId !== "string" || !ID_PATTERN.test(deviceId)) {
+      res.status(404).json({ error: "device not found" });
+      return;
+    }
+
+    try {
+      const answer = await action(node, deviceId, await readJsonBody(req));
+      if (answer) {
+        res.json(answer);
+      } else {
+        res.status(404).json({ error: "device not found" });
       }
-    });
-  }
+    } catch (error) {
+      if (error.statusCode) {
+        res.status(error.statusCode).json({ error: error.message });
+      } else {
+        reportStoreError(node, res, "subscription store could not be changed")(error);
+      }
+    }
+  });
 };

@@ -1,6 +1,6 @@
 {
   "name": "@compeso/node-red-contrib-web-push",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Self-hosted Web Push (VAPID) notifications for Node-RED, without third-party accounts or apps.",
   "license": "MIT",
   "type": "commonjs",
@@ -48,7 +48,8 @@
     "nodes": {
       "web-push config": "nodes/web-push-config.js",
       "web-push subscribe": "nodes/web-push-subscribe.js",
-      "web-push send": "nodes/web-push-send.js"
+      "web-push send": "nodes/web-push-send.js",
+      "web-push devices": "nodes/web-push-devices.js"
     }
   },
   "devDependencies": {

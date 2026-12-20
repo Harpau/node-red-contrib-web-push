@@ -44,6 +44,22 @@ function sendFile(res, contentType, body, extraHeaders = {}) {
   res.send(body);
 }
 
+/** What a flow gets as msg.subscription: the stored entry as a device sent it. */
+function storedSubscription(entry) {
+  const subscription = { endpoint: entry.endpoint, keys: entry.keys };
+  for (const key of ["name", "appUrl"]) {
+    if (typeof entry[key] === "string") {
+      subscription[key] = entry[key];
+    }
+  }
+  return subscription;
+}
+
+/** msg.payload of an event: enough to tell which device it is, without its endpoint. */
+function eventPayload(entry) {
+  return { name: entry.name, endpointHost: endpointHost(entry.endpoint), id: entry.id };
+}
+
 function sendJsonError(res, statusCode, message, { reason, retryAfterSeconds } = {}) {
   if (retryAfterSeconds) {
     res.set({ "Retry-After": String(retryAfterSeconds) });
@@ -83,7 +99,14 @@ module.exports = function registerWebPushSubscribeNode(RED) {
     // Kept in a closure so it never appears on the node object, in logs or in errors.
     const registrationCode = typeof node.credentials?.code === "string" ? node.credentials.code.trim() : "";
 
-    const setStatus = (status) => node.status({ ...status });
+    let closed = false;
+    const setStatus = (status) => {
+      // A request that ends after the node was closed must not write into
+      // the status of the node that took its place.
+      if (!closed) {
+        node.status({ ...status });
+      }
+    };
 
     if (!node.pushConfig) {
       setStatus(STATUS.missingConfig);
@@ -123,9 +146,9 @@ module.exports = function registerWebPushSubscribeNode(RED) {
     };
 
     const updateCountStatus = async () => {
-      let count;
+      let counts;
       try {
-        count = await store.count();
+        counts = await store.counts();
       } catch (error) {
         reportStoreError(error);
         return;
@@ -135,8 +158,14 @@ module.exports = function registerWebPushSubscribeNode(RED) {
         setStatus(STATUS.codeLocked);
         return;
       }
-      const suffix = guard.codeRequired ? ", code required" : "";
-      setStatus({ fill: "green", shape: "dot", text: `${count} subscribed${suffix}` });
+      const parts = [`${counts.total - counts.blocked} subscribed`];
+      if (counts.blocked > 0) {
+        parts.push(`${counts.blocked} blocked`);
+      }
+      if (guard.codeRequired) {
+        parts.push("code required");
+      }
+      setStatus({ fill: "green", shape: "dot", text: parts.join(", ") });
     };
 
     const noteRefusal = (refused) => {
@@ -216,25 +245,31 @@ module.exports = function registerWebPushSubscribeNode(RED) {
             }
           }
 
-          const result = await store.upsert(subscription, { replacesEndpoint: replaces });
+          // `stored` also holds what this request did not bring, such as the
+          // device name on a refresh. The store tells its listeners about
+          // the change, and with that the status below follows.
+          const { result, entry: stored, replaced } = await store.upsertEntry(subscription, { replacesEndpoint: replaces });
           if (result === "added") {
             guard.recordRegistration();
           }
-          // A refresh brings no device name. The store kept it, so the event
-          // carries it as well.
-          const stored = await store.get(subscription.endpoint);
-          for (const key of ["name", "appUrl"]) {
-            if (subscription[key] === undefined && typeof stored?.[key] === "string") {
-              subscription[key] = stored[key];
-            }
+          if (stored.blocked === true) {
+            // The entry was still brought up to date, so that the block
+            // follows a renewed subscription. The device learns that
+            // nothing will arrive, and no flow hears of the visit.
+            sendJsonError(res, 403, "device is blocked", { reason: "blocked" });
+            return;
           }
           res.status(result === "added" ? 201 : 200).json({ ok: true });
-          node.send({
+          const event = {
             topic: result === "added" ? "subscribed" : "updated",
-            payload: { name: subscription.name, endpointHost: endpointHost(subscription.endpoint) },
-            subscription,
-          });
-          updateCountStatus();
+            payload: eventPayload(stored),
+            subscription: storedSubscription(stored),
+          };
+          if (replaced) {
+            // For flows that keep their own list: the entry to replace.
+            event.replaces = replaces;
+          }
+          node.send(event);
         } catch (error) {
           if (error instanceof SubscriptionError) {
             sendJsonError(res, 400, error.message);
@@ -258,15 +293,21 @@ module.exports = function registerWebPushSubscribeNode(RED) {
             sendJsonError(res, 400, "endpoint is missing");
             return;
           }
-          const removed = await store.remove([body.endpoint]);
+          // A blocked entry stays, otherwise unsubscribing and subscribing
+          // again would lift the block.
+          const [removed] = await store.removeEntries([body.endpoint], { unlessBlocked: true });
           res.json({ ok: true });
-          if (removed > 0) {
+          if (removed) {
             node.send({
               topic: "unsubscribed",
-              payload: { endpointHost: endpointHost(body.endpoint) },
+              payload: eventPayload(removed),
+              subscription: storedSubscription(removed),
             });
+          } else {
+            // Nothing changed, so the store told nobody. The status still
+            // has to leave "store error" once the store answers again.
+            updateCountStatus();
           }
-          updateCountStatus();
         } catch (error) {
           if (error.statusCode) {
             sendJsonError(res, error.statusCode, error.message);
@@ -297,8 +338,13 @@ module.exports = function registerWebPushSubscribeNode(RED) {
     http.post(`${base}/unsubscribe`, ...middleware, handlers.unsubscribe);
 
     updateCountStatus();
+    // The status follows the store: this node changes it, and so do the
+    // device list of the editor, the devices node and the send node.
+    const stopListening = store.onChange(() => updateCountStatus());
 
     node.on("close", (done) => {
+      closed = true;
+      stopListening();
       clearTimeout(lockTimer);
       removeRoutes(http, Object.values(handlers));
       done();

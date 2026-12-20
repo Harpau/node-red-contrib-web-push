@@ -17,6 +17,7 @@ const {
 const { createSubscription, createVapidKeys } = require("./helpers/fixtures");
 
 const CODE = "k7q2-m9xf-3rtp";
+const ID = /^[0-9a-f]{16}$/;
 const ROUTES = [
   ["GET", "/push/"],
   ["GET", "/push/app.js"],
@@ -174,16 +175,19 @@ test("stores a subscription posted by the app and emits an event", async () => {
   assert.equal(res.statusCode, 201);
   assert.deepEqual(res.body, { ok: true });
   assert.equal(node.sent[0].topic, "subscribed");
-  assert.deepEqual(node.sent[0].payload, { name: "iPhone", endpointHost: "web.push.apple.com" });
 
   const stored = await configNode.store.list();
   assert.equal(stored.length, 1);
   assert.equal(stored[0].appUrl, "https://nodered.example/push/");
+  assert.match(stored[0].id, ID);
   assert.ok(fs.existsSync(path.join(userDir, "web-push", "cfg-1.json")));
+  // The id is the one the device list and the devices node show.
+  assert.deepEqual(node.sent[0].payload, { name: "iPhone", endpointHost: "web.push.apple.com", id: stored[0].id });
 
   const again = await post(RED, "subscribe", JSON.parse(body));
   assert.equal(again.statusCode, 200);
   assert.equal(node.sent[1].topic, "updated");
+  assert.deepEqual(node.sent[1].payload, node.sent[0].payload);
 
   const removed = await post(RED, "unsubscribe", { endpoint: subscription.endpoint });
   assert.equal(removed.statusCode, 200);
@@ -199,15 +203,18 @@ test("a refresh keeps the device name, and the event carries it", async () => {
 
   // What the page sends on every later visit: no name.
   assert.equal((await post(RED, "subscribe", { subscription, appUrl })).statusCode, 200);
+  const { id } = node.sent[0].payload;
+  assert.match(id, ID);
   assert.equal(node.sent[1].topic, "updated");
-  assert.deepEqual(node.sent[1].payload, { name: "Tablet", endpointHost: "fcm.googleapis.com" });
+  assert.deepEqual(node.sent[1].payload, { name: "Tablet", endpointHost: "fcm.googleapis.com", id });
   assert.deepEqual(node.sent[1].subscription, { ...subscription, name: "Tablet", appUrl });
   assert.equal((await configNode.store.get(subscription.endpoint)).name, "Tablet");
 
   // What the service worker sends when the browser renews the subscription.
   const renewed = createSubscription("web.push.apple.com");
   assert.equal((await post(RED, "subscribe", { subscription: renewed, replaces: subscription.endpoint })).statusCode, 200);
-  assert.deepEqual(node.sent[2].payload, { name: "Tablet", endpointHost: "web.push.apple.com" });
+  // The device stays the same one: its id does not change with the subscription.
+  assert.deepEqual(node.sent[2].payload, { name: "Tablet", endpointHost: "web.push.apple.com", id });
   assert.deepEqual(node.sent[2].subscription, { ...renewed, name: "Tablet", appUrl });
   assert.deepEqual(
     (await configNode.store.list()).map(({ endpoint, name }) => ({ endpoint, name })),
@@ -225,8 +232,189 @@ test("a refresh keeps the device name, and the event carries it", async () => {
   const nameless = createSubscription();
   await post(RED, "subscribe", { subscription: nameless });
   await post(RED, "subscribe", { subscription: nameless });
-  assert.deepEqual(node.sent[6].payload, { name: undefined, endpointHost: "fcm.googleapis.com" });
+  assert.deepEqual(node.sent[6].payload, { name: undefined, endpointHost: "fcm.googleapis.com", id: node.sent[5].payload.id });
+  assert.notEqual(node.sent[6].payload.id, id);
   assert.deepEqual(node.sent[6].subscription, nameless);
+});
+
+test("events tell a flow with a list of its own which entry they are about", async () => {
+  const { RED, node, configNode } = setup();
+  const subscription = createSubscription();
+  const appUrl = "https://nodered.example/push/";
+
+  await post(RED, "subscribe", { subscription, name: "Tablet", appUrl });
+  await post(RED, "subscribe", { subscription });
+  const [added, refreshed] = node.sent;
+  assert.deepEqual(Object.keys(added).sort(), ["payload", "subscription", "topic"]);
+  assert.deepEqual(Object.keys(refreshed).sort(), ["payload", "subscription", "topic"]);
+
+  // A renewed subscription names the endpoint it takes the place of.
+  const renewed = createSubscription("web.push.apple.com");
+  await post(RED, "subscribe", { subscription: renewed, replaces: subscription.endpoint });
+  assert.equal(node.sent[2].topic, "updated");
+  assert.equal(node.sent[2].replaces, subscription.endpoint);
+  assert.equal(node.sent[2].subscription.endpoint, renewed.endpoint);
+
+  // Sent a second time, there is nothing left to replace.
+  await post(RED, "subscribe", { subscription: renewed, replaces: subscription.endpoint });
+  assert.equal(node.sent[3].topic, "updated");
+  assert.equal("replaces" in node.sent[3], false);
+  // The same holds for what a request only claims: this endpoint was never stored.
+  const stranger = createSubscription();
+  await post(RED, "subscribe", { subscription: stranger, replaces: "https://fcm.googleapis.com/fcm/send/unknown" });
+  assert.equal(node.sent[4].topic, "subscribed");
+  assert.equal("replaces" in node.sent[4], false);
+  await post(RED, "subscribe", { subscription: stranger, replaces: stranger.endpoint });
+  assert.equal("replaces" in node.sent[5], false);
+  await post(RED, "subscribe", { subscription: stranger, replaces: 42 });
+  assert.equal("replaces" in node.sent[6], false);
+
+  // A device that left is named the same way, with the subscription to drop.
+  const { id } = await configNode.store.get(renewed.endpoint);
+  assert.equal((await post(RED, "unsubscribe", { endpoint: renewed.endpoint })).statusCode, 200);
+  assert.deepEqual(node.sent[7], {
+    topic: "unsubscribed",
+    payload: { name: "Tablet", endpointHost: "web.push.apple.com", id },
+    subscription: { ...renewed, name: "Tablet", appUrl },
+  });
+
+  // Nothing left: no event, and still no error for the page.
+  const gone = await post(RED, "unsubscribe", { endpoint: renewed.endpoint });
+  assert.equal(gone.statusCode, 200);
+  assert.deepEqual(gone.body, { ok: true });
+  assert.equal(node.sent.length, 8);
+
+  // Events never carry what only this side knows about a device.
+  await configNode.store.recordDeliveries([{ endpoint: stranger.endpoint, ok: false, error: "push service answered HTTP 403" }]);
+  await post(RED, "subscribe", { subscription: stranger });
+  assert.deepEqual(node.sent[8].subscription, stranger);
+});
+
+test("a blocked device is turned away, whatever it tries", async () => {
+  const { RED, node, configNode } = setup({ subscribeConfig: { credentials: { code: CODE } } });
+  const subscription = createSubscription();
+  const neighbour = createSubscription();
+  assert.equal((await post(RED, "subscribe", { subscription, name: "Guest", code: CODE })).statusCode, 201);
+  assert.equal((await post(RED, "subscribe", { subscription: neighbour, name: "Kitchen", code: CODE })).statusCode, 201);
+  const { id } = node.sent[0].payload;
+  const events = node.sent.length;
+
+  await configNode.store.setBlocked([id], true);
+  await storeSettled(configNode);
+  assert.deepEqual(node.statusCalls.at(-1), { fill: "green", shape: "dot", text: "1 subscribed, 1 blocked, code required" });
+
+  // The page of the device on its next visit. It needs no code to learn that it is blocked.
+  const refresh = await post(RED, "subscribe", { subscription, name: "Kitchen" });
+  assert.equal(refresh.statusCode, 403);
+  assert.deepEqual(refresh.body, { error: "device is blocked", reason: "blocked" });
+  let entry = await configNode.store.get(subscription.endpoint);
+  assert.equal(entry.blocked, true);
+  // It cannot take the name of another device either.
+  assert.equal(entry.name, "Guest");
+
+  // A new subscription of the same browser takes the block along.
+  const renewed = createSubscription();
+  const replaced = await post(RED, "subscribe", { subscription: renewed, replaces: subscription.endpoint, code: CODE });
+  assert.equal(replaced.statusCode, 403);
+  assert.equal(replaced.body.reason, "blocked");
+  assert.equal(await configNode.store.has(subscription.endpoint), false);
+  entry = await configNode.store.get(renewed.endpoint);
+  assert.deepEqual({ id: entry.id, blocked: entry.blocked, name: entry.name }, { id, blocked: true, name: "Guest" });
+
+  // Unsubscribing leaves the entry, otherwise subscribing again would lift the block.
+  const left = await post(RED, "unsubscribe", { endpoint: renewed.endpoint });
+  assert.equal(left.statusCode, 200);
+  assert.deepEqual(left.body, { ok: true });
+  assert.equal((await configNode.store.get(renewed.endpoint)).blocked, true);
+
+  // No flow hears of any of this.
+  assert.equal(node.sent.length, events);
+  await storeSettled(configNode);
+  assert.deepEqual(node.statusCalls.at(-1), { fill: "green", shape: "dot", text: "1 subscribed, 1 blocked, code required" });
+  assert.deepEqual(node.errors, []);
+  assert.deepEqual(node.warnings, []);
+
+  // Unblocked, the device is back with its next visit.
+  await configNode.store.setBlocked([id], false);
+  const back = await post(RED, "subscribe", { subscription: renewed, name: "Guest phone" });
+  assert.equal(back.statusCode, 200);
+  assert.equal(node.sent.length, events + 1);
+  assert.deepEqual(node.sent.at(-1).payload, { name: "Guest phone", endpointHost: "fcm.googleapis.com", id });
+  await storeSettled(configNode);
+  assert.deepEqual(node.statusCalls.at(-1), { fill: "green", shape: "dot", text: "2 subscribed, code required" });
+});
+
+test("a blocked device keeps its place in the store", async () => {
+  const { RED, node, configNode } = setup({ maxSubscriptions: "1" });
+  const subscription = createSubscription();
+  assert.equal((await post(RED, "subscribe", { subscription })).statusCode, 201);
+  await configNode.store.setBlocked([node.sent[0].payload.id], true);
+
+  // Otherwise the device could come back as a new one as soon as it is blocked.
+  assert.equal((await subscribe(RED)).statusCode, 507);
+  await storeSettled(configNode);
+  assert.deepEqual(node.statusCalls.at(-1), { fill: "green", shape: "dot", text: "0 subscribed, 1 blocked" });
+});
+
+test("the status follows what the device list and other nodes do to the store", async () => {
+  const { RED, node, configNode } = setup();
+  await storeSettled(configNode);
+  const atStart = node.statusCalls.length;
+  await subscribe(RED, { name: "Tablet" });
+  await subscribe(RED, { name: "Phone" });
+  await storeSettled(configNode);
+  assert.deepEqual(node.statusCalls.at(-1), { fill: "green", shape: "dot", text: "2 subscribed" });
+  // One request, one status.
+  assert.equal(node.statusCalls.length, atStart + 2);
+  const [tablet, phone] = node.sent.map((message) => message.payload.id);
+
+  await configNode.store.setBlocked([tablet], true);
+  await storeSettled(configNode);
+  assert.deepEqual(node.statusCalls.at(-1), { fill: "green", shape: "dot", text: "1 subscribed, 1 blocked" });
+  await configNode.store.removeByIds([phone]);
+  await storeSettled(configNode);
+  assert.deepEqual(node.statusCalls.at(-1), { fill: "green", shape: "dot", text: "0 subscribed, 1 blocked" });
+  // A new name changes no count, but it is a change of the store like the others.
+  const before = node.statusCalls.length;
+  await configNode.store.rename(tablet, "Old tablet");
+  await storeSettled(configNode);
+  assert.equal(node.statusCalls.length, before + 1);
+
+  // Delivery times are no news for the status.
+  const [{ endpoint }] = await configNode.store.list();
+  await configNode.store.recordDeliveries([{ endpoint, ok: true }]);
+  await storeSettled(configNode);
+  assert.equal(node.statusCalls.length, before + 1);
+
+  // A closed node stays silent: its successor shows the status from then on.
+  let asked = 0;
+  const counts = configNode.store.counts.bind(configNode.store);
+  configNode.store.counts = () => { asked += 1; return counts(); };
+  await new Promise((resolve) => node.handlers.get("close")(resolve));
+  await configNode.store.removeByIds([tablet]);
+  await storeSettled(configNode);
+  assert.equal(node.statusCalls.length, before + 1);
+  assert.equal(node.sent.length, 2);
+  // It does not even ask the store any more.
+  assert.equal(asked, 0);
+});
+
+test("what is still under way when the node closes leaves the status alone", async () => {
+  const { RED, node, configNode } = setup();
+  await storeSettled(configNode);
+  const before = node.statusCalls.length;
+
+  // The store answers the question for its counts only after the node was closed.
+  const counts = configNode.store.counts.bind(configNode.store);
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  configNode.store.counts = async () => { await held; return counts(); };
+  assert.equal((await subscribe(RED)).statusCode, 201);
+  await new Promise((resolve) => node.handlers.get("close")(resolve));
+  release();
+  await storeSettled(configNode);
+  // The node that took its place shows the status from now on.
+  assert.equal(node.statusCalls.length, before);
 });
 
 test("a store that cannot be read is reported once and works again when the cause is gone", async () => {
@@ -251,8 +439,13 @@ test("a store that cannot be read is reported once and works again when the caus
   assert.equal(node.sent.length, 0);
   assert.deepEqual(node.statusCalls.at(-1), { fill: "red", shape: "ring", text: "store error" });
 
-  // No restart and no deploy is needed once the cause is gone.
+  // No restart and no deploy is needed once the cause is gone. A request
+  // that changes nothing brings the status back as well.
   fs.rmdirSync(storeFile(userDir));
+  assert.equal((await post(RED, "unsubscribe", { endpoint: subscription.endpoint })).statusCode, 200);
+  await storeSettled(configNode);
+  assert.deepEqual(node.statusCalls.at(-1), { fill: "green", shape: "dot", text: "0 subscribed" });
+  assert.equal(node.sent.length, 0);
   assert.equal((await post(RED, "subscribe", { subscription })).statusCode, 201);
   await storeSettled(configNode);
   assert.deepEqual(node.statusCalls.at(-1), { fill: "green", shape: "dot", text: "1 subscribed" });

@@ -9,7 +9,7 @@ const { createSubscription } = require("./fixtures");
 // with stand-ins for the few browser objects it uses. This is no browser:
 // it checks what the script shows and sends, not how the page looks.
 
-function createElement(hidden) {
+function createElement(hidden, gesture) {
   const listeners = new Map();
   return {
     hidden,
@@ -24,25 +24,55 @@ function createElement(hidden) {
     },
     /** Triggers the click handler and waits until it has finished. */
     async click() {
-      await listeners.get("click")();
+      gesture.active = true;
+      try {
+        await listeners.get("click")();
+      } finally {
+        gesture.active = false;
+      }
     },
   };
 }
 
 /** Finds every element with an id in the page and whether it starts hidden. */
-function parseElements(html) {
+function parseElements(html, gesture) {
   const elements = new Map();
   for (const [, before, id, after] of html.matchAll(/<[a-z0-9]+\b([^>]*)\bid="([^"]+)"([^>]*)>/g)) {
-    elements.set(id, createElement(/(^|\s)hidden(\s|$)/.test(`${before} ${after}`)));
+    elements.set(id, createElement(/(^|\s)hidden(\s|$)/.test(`${before} ${after}`), gesture));
   }
   const config = html.match(/<script id="web-push-config" type="application\/json">([\s\S]*?)<\/script>/);
   elements.get("web-push-config").textContent = config[1];
   return elements;
 }
 
-function createBrowserSubscription() {
+/** A VAPID public key the way a browser reports it for a subscription. */
+function keyBuffer(publicKey) {
+  return Uint8Array.from(Buffer.from(publicKey, "base64url")).buffer;
+}
+
+/**
+ * A subscription as the browser holds it. `applicationServerKey` is what
+ * `options` reports as the server key it was made with; without it the
+ * subscription has no `options`, like in a browser that does not tell.
+ */
+function createBrowserSubscription({ applicationServerKey } = {}) {
   const { endpoint, keys } = createSubscription();
-  return { endpoint, toJSON: () => ({ endpoint, expirationTime: null, keys }) };
+  const subscription = { endpoint, toJSON: () => ({ endpoint, expirationTime: null, keys }) };
+  if (applicationServerKey !== undefined) {
+    subscription.options = { userVisibleOnly: true, applicationServerKey };
+  }
+  return subscription;
+}
+
+/** What a page keeps between visits. */
+function createStorage() {
+  const items = new Map();
+  return {
+    items,
+    getItem: (key) => (items.has(key) ? items.get(key) : null),
+    setItem: (key, value) => { items.set(key, String(value)); },
+    removeItem: (key) => { items.delete(key); },
+  };
 }
 
 function jsonResponse(status, body) {
@@ -51,14 +81,26 @@ function jsonResponse(status, body) {
 
 /**
  * Loads the page. `respond(path, body)` plays the server and returns
- * `[status, body]` or throws like a failed fetch.
+ * `[status, body]` or throws like a failed fetch. `storage` is what an
+ * earlier visit left behind; `null` stands for a browser without storage.
+ * With `subscribeNeedsTap` the browser only subscribes during a click.
  */
-async function openPage({ page, subscription = null, permission = "default", grant = "granted", respond }) {
-  const elements = parseElements(renderIndexHtml(page));
-  const state = { subscription: null, requests: [], permissionRequests: 0, subscribeCalls: 0 };
+async function openPage({
+  page,
+  subscription = null,
+  permission = "default",
+  grant = "granted",
+  respond,
+  storage = createStorage(),
+  subscribeNeedsTap = false,
+}) {
+  const gesture = { active: false };
+  const elements = parseElements(renderIndexHtml(page), gesture);
+  const state = { subscription: null, requests: [], permissionRequests: 0, subscribeCalls: 0, unsubscribed: [] };
   const hold = (browserSubscription) => {
     browserSubscription.unsubscribe = async () => {
       state.subscription = null;
+      state.unsubscribed.push(browserSubscription.endpoint);
       return true;
     };
     state.subscription = browserSubscription;
@@ -70,9 +112,14 @@ async function openPage({ page, subscription = null, permission = "default", gra
 
   const pushManager = {
     getSubscription: async () => state.subscription,
-    subscribe: async () => {
+    subscribe: async (options) => {
       state.subscribeCalls += 1;
-      return state.subscription || hold(createBrowserSubscription());
+      if (subscribeNeedsTap && !gesture.active) {
+        throw Object.assign(new Error("subscribing needs a user gesture"), { name: "NotAllowedError" });
+      }
+      // The key comes from the script's context, so it is copied byte by byte.
+      const applicationServerKey = Uint8Array.from(options.applicationServerKey).buffer;
+      return state.subscription || hold(createBrowserSubscription({ applicationServerKey }));
     },
   };
   const registration = { pushManager };
@@ -88,7 +135,7 @@ async function openPage({ page, subscription = null, permission = "default", gra
   const sandbox = {
     atob,
     document: { getElementById: (id) => elements.get(id) || null },
-    location: { href: "https://nodered.example/push/" },
+    location: { href: "https://nodered.example/push/", pathname: "/push/" },
     navigator: {
       userAgent: "test",
       platform: "test",
@@ -104,6 +151,9 @@ async function openPage({ page, subscription = null, permission = "default", gra
       return jsonResponse(status, answer);
     },
   };
+  if (storage) {
+    sandbox.localStorage = storage;
+  }
   sandbox.window = {
     isSecureContext: true,
     PushManager: function PushManager() {},
@@ -118,6 +168,7 @@ async function openPage({ page, subscription = null, permission = "default", gra
   const element = (id) => elements.get(id);
   return {
     state,
+    storage,
     element,
     /** What a person sees: texts and which controls are shown. */
     view: () => ({
@@ -133,5 +184,7 @@ async function openPage({ page, subscription = null, permission = "default", gra
 
 module.exports = {
   createBrowserSubscription,
+  createStorage,
+  keyBuffer,
   openPage,
 };

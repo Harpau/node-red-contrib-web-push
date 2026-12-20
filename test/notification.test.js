@@ -7,6 +7,7 @@ const {
   NotificationError,
   buildNotification,
   buildSendOptions,
+  mergeSendOptions,
   serializeForSubscription,
 } = require("../lib/notification");
 
@@ -96,4 +97,46 @@ test("builds send options", () => {
   assert.throws(() => buildSendOptions({ ttl: -1 }), /TTL/);
   assert.throws(() => buildSendOptions({ urgency: "urgent" }), /urgency/);
   assert.throws(() => buildSendOptions({ topic: "has space" }), /topic/);
+});
+
+test("msg.pushOptions takes the place of the node settings, value by value", () => {
+  const settings = { ttl: "86400", urgency: "normal", topic: "door" };
+  const options = (overrides) => buildSendOptions(mergeSendOptions(settings, overrides));
+
+  for (const none of [undefined, null, {}, { ttl: undefined, urgency: null, topic: undefined }]) {
+    assert.deepEqual(options(none), { TTL: 86400, urgency: "normal", topic: "door" });
+  }
+  assert.deepEqual(options({ ttl: 300 }), { TTL: 300, urgency: "normal", topic: "door" });
+  assert.deepEqual(options({ ttl: " 60 " }), { TTL: 60, urgency: "normal", topic: "door" });
+  assert.deepEqual(options({ ttl: 0, urgency: "high", topic: "alarm" }), { TTL: 0, urgency: "high", topic: "alarm" });
+  // An empty topic sends this message without one.
+  assert.deepEqual(options({ topic: "" }), { TTL: 86400, urgency: "normal" });
+  assert.deepEqual(settings, { ttl: "86400", urgency: "normal", topic: "door" }, "the node settings stay as they are");
+
+  const refused = [
+    [{ ttl: -1 }, "TTL must be a whole number of seconds between 0 and 2419200"],
+    [{ ttl: 1.5 }, "TTL must be a whole number of seconds between 0 and 2419200"],
+    [{ ttl: true }, "TTL must be a whole number of seconds between 0 and 2419200"],
+    [{ ttl: "" }, "TTL must be a whole number of seconds between 0 and 2419200"],
+    [{ ttl: "1e3" }, "TTL must be a whole number of seconds between 0 and 2419200"],
+    [{ ttl: 2419201 }, "TTL must be a whole number of seconds between 0 and 2419200"],
+    [{ ttl: [5] }, "TTL must be a whole number of seconds between 0 and 2419200"],
+    [{ urgency: "urgent" }, "urgency must be very-low, low, normal or high"],
+    [{ urgency: 5 }, "msg.pushOptions.urgency must be a string"],
+    [{ topic: "has space" }, "topic must be 1 to 32 characters from A-Z, a-z, 0-9, - and _"],
+    [{ topic: 5 }, "msg.pushOptions.topic must be a string"],
+    // A misspelled key would otherwise be ignored without a word.
+    [{ urgancy: "high" }, "msg.pushOptions has an unknown key: urgancy"],
+    [{ TTL: 5 }, "msg.pushOptions has an unknown key: TTL"],
+    ["high", "msg.pushOptions must be an object"],
+    [5, "msg.pushOptions must be an object"],
+    [[{ ttl: 5 }], "msg.pushOptions must be an object"],
+  ];
+  for (const [overrides, message] of refused) {
+    assert.throws(() => options(overrides), (error) => {
+      assert.ok(error instanceof NotificationError, JSON.stringify(overrides));
+      assert.equal(error.message, message);
+      return true;
+    });
+  }
 });

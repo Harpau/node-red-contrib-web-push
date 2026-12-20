@@ -134,12 +134,17 @@
   <h3>Outputs</h3>
   <dl class="message-properties">
     <dt>topic <span class="property-type">string</span></dt>
-    <dd><code>subscribed</code>, <code>updated</code> or <code>unsubscribed</code>.</dd>
+    <dd><code>subscribed</code> (new device), <code>updated</code> (a known device opened the page
+      or renewed its subscription) or <code>unsubscribed</code>.</dd>
     <dt>payload <span class="property-type">object</span></dt>
-    <dd><code>name</code> (device name, if entered) and <code>endpointHost</code>. The name is kept
-      when a device opens the page again.</dd>
-    <dt class="optional">subscription <span class="property-type">object</span></dt>
-    <dd>The stored subscription, for flows that keep their own list.</dd>
+    <dd><code>name</code> (device name, if it has one), <code>endpointHost</code> and <code>id</code>,
+      which names the device to the <i>web push send</i> and <i>web push devices</i> nodes.</dd>
+    <dt>subscription <span class="property-type">object</span></dt>
+    <dd>The subscription as it is stored, or as it was stored before <code>unsubscribed</code>,
+      for flows that keep their own list.</dd>
+    <dt class="optional">replaces <span class="property-type">string</span></dt>
+    <dd>Only for <code>updated</code>, when the device came with a new subscription: the endpoint of
+      the subscription that this one replaces.</dd>
   </dl>
   <h3>Details</h3>
   <p>The app is served on the Node-RED HTTP node server below <b>Path</b>, for example
@@ -149,11 +154,17 @@
   <p>The app has its own icon, a white bell on red, for the home screen and the browser tab. A home
     screen app that was added with a version before 0.4.0 keeps its icon until it is removed and
     added again.</p>
-  <p>The node status shows the number of stored subscriptions. <code>store error</code> means that
-    the subscription file could not be read or written. The Node-RED log names the cause, and the
-    node works again without a deploy as soon as the cause is gone.</p>
+  <p>The node status shows how many devices are subscribed, how many are blocked and whether a
+    registration code is required, for example <code>3 subscribed, 1 blocked, code required</code>.
+    <code>store error</code> means that the subscription file could not be read or written. The
+    Node-RED log names the cause, and the node works again without a deploy as soon as the cause is
+    gone.</p>
+  <p>The device list in the config node shows who subscribed and lets you rename, test, block and
+    remove devices. A blocked device is told so on the page, and no message is sent for its visits.</p>
+  <p>After new VAPID keys were deployed, a device subscribes again by itself when it next opens
+    the page, and keeps its entry and name. If the browser wants a tap for that, the page says so.</p>
   <p>Without a registration code anyone who can open the page can subscribe and then receives every
-    notification that is sent to all subscriptions. If Node-RED is reachable from the internet, set a
+    notification that is sent to all devices. If Node-RED is reachable from the internet, set a
     registration code, or protect the path with <code>httpNodeAuth</code>,
     <code>httpNodeMiddleware</code> or a reverse proxy. Delivery itself does not need the page to be
     reachable.</p>
