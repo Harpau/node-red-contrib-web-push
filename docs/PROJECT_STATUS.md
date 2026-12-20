@@ -1,6 +1,6 @@
 # Projektstatus
 
-Stand: 2026-12-20, Version 0.3.1 (unveroeffentlicht). Die Versionen 0.1.0, 0.2.0 und 0.3.0 wurden nicht auf npm veroeffentlicht.
+Stand: 2026-12-20, Version 0.4.0 (unveroeffentlicht). Die Versionen 0.1.0, 0.2.0, 0.3.0 und 0.3.1 wurden nicht auf npm veroeffentlicht.
 
 ## Entscheidungen
 
@@ -37,12 +37,27 @@ Stand: 2026-12-20, Version 0.3.1 (unveroeffentlicht). Die Versionen 0.1.0, 0.2.0
 - `short_name` ist jetzt der volle App title. Das Paket kuerzt nicht selbst: Ein sinnvoller Kurzname laesst sich nicht errechnen, der Name ist im Dialog des Geraets aenderbar, und Home-Bildschirme kuerzen lange Namen selbst. Eine eigene Einstellung fuer den Kurznamen gibt es nicht.
 - Ein schon hinzugefuegtes Symbol auf dem Home-Bildschirm behaelt seinen Namen, bis es entfernt und neu hinzugefuegt wird.
 
+### Eigenes Symbol (0.4.0)
+
+- Anlass: iOS zeigte auf dem Home-Bildschirm den ersten Buchstaben des Titels, weil das Paket nur ein SVG-Symbol hatte. Der Projektinhaber hat ein eigenes Symbol beauftragt.
+- Motiv: weisse Glocke mit goldenem Punkt auf einem Verlauf im Rot von Node-RED (`#f2553d` ueber `#c41d1d` nach `#8f0000`). Quelle ist `lib/icons/icon.svg` mit abgerundeten Ecken. Das Motiv bleibt im Kreis mit 40 % Radius, den maskierbare Symbole freihalten muessen.
+- Dateien: `apple-touch-icon.png` (180 Pixel, fuellt das Quadrat, ohne Alphakanal, weil iOS durchsichtige Stellen schwarz zeigt), `icon-192.png` und `icon-512.png` (abgerundet mit durchsichtigen Ecken, `purpose: any`), `icon-maskable-512.png` (fuellt das Quadrat, `purpose: maskable`). Das Manifest nennt die letzten drei und nicht mehr das SVG. `icon.svg` bleibt das Symbol fuer den Browser-Tab.
+- Erzeugung: `npm run icons` (`scripts/render-icons.js`). Chromium zeichnet die Zeichnung vierfach vergroessert, das Skript mittelt die Bildpunkte und schreibt die PNG-Dateien selbst. Grund: Chromium rastert Verlaeufe mit Rauschen, und damit wird eine PNG-Datei ein Mehrfaches groesser. Zwei Laeufe ergaben dieselben Bytes. Jede PNG-Datei traegt die SHA-256-Pruefsumme der Zeichnung (`tEXt`-Eintrag `Source-SHA256`), an der `test/icons.test.js` veraltete Dateien erkennt. Playwright ist keine Abhaengigkeit des Pakets, und `scripts/` wird nicht ausgeliefert.
+- Das Symbol fuer den iOS-Home-Bildschirm steht als Data-URL in der Seite (`<link rel="apple-touch-icon">`, rund 8 KB mehr je Seitenaufruf). Grund: WebKit laedt Symbole ohne Cookies und HTTP-Anmeldung (`Source/WebCore/loader/icon/IconLoader.cpp`: `StoredCredentialsPolicy::DoNotUse`, `FetchOptions::Credentials::Omit`; dazu WebKit-Fehlerbericht 247947 und Bericht 4994 bei code-server). Hinter `httpNodeAuth` oder einem Login-Proxy kaeme eine Symbol-Datei deshalb nicht an, und iOS zeigte weiter den Buchstaben. Dass iOS ein `apple-touch-icon` als Data-URL uebernimmt, stuetzt sich auf PWACompat (GoogleChromeLabs), das solche Symbole auf iOS im Browser erzeugt und als Data-URL eintraegt, nicht auf einen eigenen Versuch.
+- Content-Security-Policy der Seite: `img-src 'self' data:` kam hinzu. Derselbe WebKit-Code prueft Symbole gegen die Policy der Seite (`ContentSecurityPolicyImposition::DoPolicyCheck`), und Chromium verweigert das eingebettete Symbol unter der alten Policy (Gegenprobe). Skripte, Stile und Verbindungen sind beschraenkt wie bisher.
+- Die drei PNG-Routen laufen wie alle Routen durch `httpNodeMiddleware`.
+- Ein eigenes Symbol laesst sich nicht einstellen. Ein schon hinzugefuegtes Symbol auf dem iOS-Home-Bildschirm behaelt sein Bild, bis es entfernt und neu hinzugefuegt wird.
+
 ## Testnachweise
 
-- `npm test`: 113 Tests fuer Validierung, Store, Payload, Anmeldeschutz, HTTP-Hilfen und alle drei Nodes. Darunter sind Tests mit echter `web-push`-Bibliothek (VAPID-Signatur geprueft, Payload mit `http_ece` entschluesselt, lokale Fehler von Netzwerkfehlern unterschieden) sowie `test/client-app.test.js` und `test/service-worker.test.js`, die das Skript der Anmeldeseite und den Service Worker ausfuehren, mit Stellvertretern fuer die Browser-Objekte.
-- `npm run test:integration`: 17 Tests mit echtem Node-RED als Prozess, mit gemeinsamem und mit eigenem Editor-Pfad sowie mit einer defekten Abo-Datei. Gruen mit Node-RED 4.0.0, 4.1.18, 4.1.20 und 5.0.12. Gegenprobe zu 0.2.0: Gegen den Stand 0.1.0 schlugen alle damaligen 16 fehl.
+- `npm test`: 121 Tests fuer Validierung, Store, Payload, Anmeldeschutz, HTTP-Hilfen, die Symbol-Dateien und alle drei Nodes. Darunter sind Tests mit echter `web-push`-Bibliothek (VAPID-Signatur geprueft, Payload mit `http_ece` entschluesselt, lokale Fehler von Netzwerkfehlern unterschieden) sowie `test/client-app.test.js` und `test/service-worker.test.js`, die das Skript der Anmeldeseite und den Service Worker ausfuehren, mit Stellvertretern fuer die Browser-Objekte.
+- `npm run test:integration`: 19 Tests mit echtem Node-RED als Prozess, mit gemeinsamem und mit eigenem Editor-Pfad sowie mit einer defekten Abo-Datei. Gruen mit Node-RED 4.0.0, 4.1.18, 4.1.20 und 5.0.12. Gegenprobe zu 0.2.0: Gegen den Stand 0.1.0 schlugen alle damaligen 16 fehl.
 - Gegenprobe zu 0.3.0: 31 einzelne Korrekturen wurden in einer Kopie zurueckgenommen. Jede laesst mindestens einen Test fehlschlagen.
 - Gegenprobe zu 0.3.1: Mit der alten Kuerzung und ohne `short_name` schlaegt der neue Unit-Test fehl, mit der alten Kuerzung auch der Integrationstest in echtem Node-RED.
+- Gegenprobe zu 0.4.0: 15 einzelne Aenderungen an Code und Zeichnung (Symbol fehlt in der Seite oder steht dort als Adresse, Policy ohne `data:` oder weiter geoeffnet, Manifest ohne die PNG-Dateien, falsche Groesse oder falscher Zweck, Routen fehlen, ohne Middleware oder bleiben nach dem Schliessen, Zeichnung nach dem Rendern geaendert) und 11 veraenderte PNG-Dateien (gespiegelt, auf dem Kopf, Rot und Blau vertauscht, mit Alphakanal, gefuellte Ecken, leere Flaeche, andere Groesse, Punkt uebermalt, abgeschnitten). Jede laesst mindestens einen Test fehlschlagen. Der PNG-Leser der Tests (`test/helpers/png.js`) teilt keinen Code mit dem Skript, das die Dateien schreibt, und liest alle vier Dateien bildpunktgleich mit Pillow (einmaliger Vergleich).
+- Einmalige Pruefungen zu 0.4.0 mit Node-RED 5.0.12 und 4.1.20 (Skripte liegen nicht im Repository):
+  - Chromium 158: Das eingebettete Symbol wird als Bild mit 180 mal 180 Bildpunkten geladen und stimmt bildpunktgleich mit der Datei ueberein. Manifest ohne Fehler, keine Hinderungsgruende fuer die Installation, die drei PNG-Dateien laden in der genannten Groesse, keine Verstoesse gegen die Policy, keine Fehler in der Konsole. Gegenprobe: Unter der Policy von 0.3.1 verweigert Chromium das eingebettete Symbol. Hinter `httpNodeAuth` beantwortet der Server Symbol-Dateien ohne Anmeldung mit 401, die Seite traegt ihr Symbol trotzdem.
+  - Update von der Paketdatei 0.3.1 auf die Paketdatei 0.4.0: Unter 0.3.1 nennt die Seite kein Symbol fuer iOS, unter 0.4.0 traegt sie es und das Manifest nennt die drei PNG-Dateien, die mit den Bytes des Pakets ausgeliefert werden. Flow und Abo-Datei bleiben unveraendert, das bekannte Geraet behaelt Anmeldung und Namen, keine Warnungen oder Fehler im Log.
 - Einmalige Pruefungen zu 0.3.1 mit Node-RED 5.0.12 und 4.1.20 (Skripte liegen nicht im Repository): Chromium liest das Manifest ohne Fehler, `name` und `short_name` sind der volle Titel. Update von der Paketdatei 0.3.0 auf die Paketdatei 0.3.1: Unter 0.3.0 traegt das Manifest den gekuerzten Namen, unter 0.3.1 den vollen Titel. Flow und Abo-Datei bleiben unveraendert, keine Warnungen oder Fehler im Log.
 - Einmalige Pruefungen zu 0.3.0 (Skripte liegen nicht im Repository):
   - Rueckfrage vor neuen VAPID-Schluesseln im Editor in Chromium mit Node-RED 5.0.12, 4.1.20 und 4.0.0: Abbrechen behaelt die Schluessel, Ersetzen liefert ein zusammengehoeriges Paar, neuer Config-Node ohne Rueckfrage, Deploy.
@@ -55,15 +70,15 @@ Stand: 2026-12-20, Version 0.3.1 (unveroeffentlicht). Die Versionen 0.1.0, 0.2.0
 
 Grenzen dieser Nachweise:
 
-- Echte Geraete: nur das iPhone des Projektinhabers, siehe Rueckmeldungen. Der vorgeschlagene Name im Dialog "Zum Home-Bildschirm" ist mit 0.3.1 noch nicht auf einem Geraet geprueft. Die Anmeldung mit Chrome Beta, Dev oder Canary stuetzt sich auf den Quelltext von Chromium, nicht auf einen Versuch.
+- Echte Geraete: nur das iPhone des Projektinhabers, siehe Rueckmeldungen. Der vorgeschlagene Name im Dialog "Zum Home-Bildschirm" (0.3.1) und das Symbol auf dem Home-Bildschirm (0.4.0) sind noch nicht auf einem Geraet geprueft. Ob iOS das eingebettete Symbol uebernimmt, kann nur ein Geraet zeigen. Die Anmeldung mit Chrome Beta, Dev oder Canary stuetzt sich auf den Quelltext von Chromium, nicht auf einen Versuch.
+- Ob Chrome auf Android die Symbole des Manifests hinter einem Login laedt, ist nicht geprueft. Die Abfrage `Page.getManifestIcons` beantwortet das hier verwendete Chromium ohne Bildschirm auch fuer eine einfache Vergleichsseite leer, sie sagt also nichts aus.
 - Firefox und Safari auf dem Mac sind nicht geprueft.
 - Die Rueckfrage im Editor ist in Chromium geprueft, nicht in anderen Browsern.
 
 ## Offen
 
-- Praxistest mit echten Geraeten: vorgeschlagener Name beim Hinzufuegen zum Home-Bildschirm (0.3.1), Anmeldung mit Chrome Beta.
+- Praxistest mit echten Geraeten: vorgeschlagener Name beim Hinzufuegen zum Home-Bildschirm (0.3.1), Symbol auf dem iOS-Home-Bildschirm hinter einem Login (0.4.0), Anmeldung mit Chrome Beta.
 - npm-Publish und Eintrag auf flows.nodered.org: nur nach Freigabe. Vorher entscheiden, ob das Repository oeffentlich wird (Links in `package.json`, Herkunftsnachweis).
-- PNG-Icons fuer den iOS-Home-Bildschirm (derzeit nur SVG). iOS zeigt stattdessen den ersten Buchstaben des Titels auf der Farbe aus `theme_color` (Bildschirmfoto vom 2026-12-20).
 - Aenderungen am Store zuruecknehmen, wenn das Schreiben der Datei fehlschlaegt (siehe bekannte Einschraenkung oben).
 
 Aus der Revision vom 2026-12-20 sind diese Pakete offen. Die Kuerzel stammen aus dem Revisionsbericht, der ausserhalb des Repositorys liegt. Paket 2 (Absichern) ist mit 0.2.0 erledigt, Paket 3 (Fehler beheben: F1 bis F5, F8, F10) mit 0.3.0.

@@ -23,6 +23,9 @@ const ROUTES = [
   ["GET", "/push/sw.js"],
   ["GET", "/push/manifest.webmanifest"],
   ["GET", "/push/icon.svg"],
+  ["GET", "/push/icon-192.png"],
+  ["GET", "/push/icon-512.png"],
+  ["GET", "/push/icon-maskable-512.png"],
   ["POST", "/push/subscribe"],
   ["POST", "/push/unsubscribe"],
 ];
@@ -81,7 +84,12 @@ test("serves the web app with the public key and escaped title", async () => {
   const { RED, keys } = setup();
   const index = await call(RED.httpNode.find("GET", "/push/"), { originalUrl: "/root/push/" });
   assert.match(index.headers["Content-Type"], /text\/html/);
-  assert.match(index.headers["Content-Security-Policy"], /default-src 'self'/);
+  // Nothing from other hosts, no inline script. Images may be data URLs,
+  // because the home screen icon for iOS is part of the page.
+  assert.equal(
+    index.headers["Content-Security-Policy"],
+    "default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; frame-ancestors 'none'",
+  );
   assert.match(index.body, /<title>Haus &lt;Alarm&gt;<\/title>/);
   assert.ok(index.body.includes(keys.publicKey));
   assert.match(index.body, /Benachrichtigungen aktivieren/);
@@ -102,6 +110,34 @@ test("serves the web app with the public key and escaped title", async () => {
 
   const redirect = await call(RED.httpNode.find("GET", "/push/"), { originalUrl: "/root/push?x=1" });
   assert.equal(redirect.redirectedTo, "/root/push/");
+});
+
+test("serves the icons", async () => {
+  const { RED } = setup();
+  const iconFile = (file, encoding) => fs.readFileSync(path.join(__dirname, "..", "lib", "icons", file), encoding);
+
+  const svg = await call(RED.httpNode.find("GET", "/push/icon.svg"), {});
+  assert.equal(svg.headers["Content-Type"], "image/svg+xml");
+  assert.equal(svg.body, iconFile("icon.svg", "utf8"));
+
+  for (const file of ["icon-192.png", "icon-512.png", "icon-maskable-512.png"]) {
+    const res = await call(RED.httpNode.find("GET", `/push/${file}`), {});
+    assert.equal(res.headers["Content-Type"], "image/png", file);
+    assert.equal(res.headers["X-Content-Type-Options"], "nosniff", file);
+    assert.equal(res.headers["Cache-Control"], "no-cache", file);
+    assert.ok(Buffer.isBuffer(res.body) && res.body.equals(iconFile(file)), file);
+  }
+
+  // Every icon the manifest and the page name by address is one of the routes.
+  const manifest = JSON.parse((await call(RED.httpNode.find("GET", "/push/manifest.webmanifest"), {})).body);
+  assert.equal(manifest.icons.length, 3);
+  for (const { src } of manifest.icons) {
+    assert.equal(typeof RED.httpNode.find("GET", `/push/${src}`), "function", src);
+  }
+  const index = await call(RED.httpNode.find("GET", "/push/"), { originalUrl: "/push/" });
+  assert.match(index.body, /<link rel="icon" href="icon\.svg" type="image\/svg\+xml">/);
+  // The icon for the iOS home screen is no address but part of the page.
+  assert.match(index.body, /<link rel="apple-touch-icon" sizes="180x180" href="data:image\/png;base64,[A-Za-z0-9+/=]+">/);
 });
 
 test("the manifest names the home screen app by the full app title", async () => {
@@ -508,7 +544,7 @@ test("applies httpNodeMiddleware to every route", async () => {
 
 test("removes its routes on close", async () => {
   const { RED, node } = setup();
-  assert.equal(RED.httpNode._router.stack.length, 7);
+  assert.equal(RED.httpNode._router.stack.length, ROUTES.length);
   await new Promise((resolve) => node.handlers.get("close")(resolve));
   assert.equal(RED.httpNode._router.stack.length, 0);
 });
@@ -528,6 +564,6 @@ test("does not serve anything with an invalid config, path or registration code"
   assert.equal(shortCode.RED.httpNode._router.stack.length, 0);
   assert.deepEqual(shortCode.node.statusCalls[0], { fill: "red", shape: "ring", text: "registration code too short" });
   assert.deepEqual(shortCode.node.errors, ["registration code needs at least 8 characters"]);
-  assert.equal(setup({ subscribeConfig: { credentials: { code: "12345678" } } }).RED.httpNode._router.stack.length, 7);
-  assert.equal(setup({ subscribeConfig: { credentials: { code: "   " } } }).RED.httpNode._router.stack.length, 7);
+  assert.equal(setup({ subscribeConfig: { credentials: { code: "12345678" } } }).RED.httpNode._router.stack.length, ROUTES.length);
+  assert.equal(setup({ subscribeConfig: { credentials: { code: "   " } } }).RED.httpNode._router.stack.length, ROUTES.length);
 });

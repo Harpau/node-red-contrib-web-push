@@ -34,7 +34,16 @@ const VARIANTS = [
   { name: "editor below its own root path", extraSettings: `${MIDDLEWARE}\n  httpAdminRoot: "/admin",` },
 ];
 
-const GET_ROUTES = ["/push/", "/push/app.js", "/push/sw.js", "/push/manifest.webmanifest", "/push/icon.svg"];
+const PNG_ICONS = ["icon-192.png", "icon-512.png", "icon-maskable-512.png"];
+const GET_ROUTES = [
+  "/push/",
+  "/push/app.js",
+  "/push/sw.js",
+  "/push/manifest.webmanifest",
+  "/push/icon.svg",
+  ...PNG_ICONS.map((file) => `/push/${file}`),
+];
+const iconFile = (file) => fs.readFileSync(path.join(__dirname, "..", "..", "lib", "icons", file));
 
 function post(instance, route, body, headers = {}) {
   return instance.request({
@@ -80,6 +89,31 @@ for (const variant of VARIANTS) {
       assert.equal(manifest.name, APP_TITLE);
       assert.equal(manifest.short_name, APP_TITLE);
       assert.equal(instance.stored().length, 0);
+    });
+
+    await t.test("serves the icons unchanged", async () => {
+      const manifest = JSON.parse((await instance.request({ path: "/push/manifest.webmanifest" })).text);
+      assert.deepEqual(manifest.icons.map(({ src }) => src), PNG_ICONS);
+      for (const file of PNG_ICONS) {
+        const res = await instance.request({ path: `/push/${file}` });
+        assert.equal(res.headers["content-type"], "image/png", file);
+        assert.equal(res.headers["x-content-type-options"], "nosniff", file);
+        assert.ok(res.bytes.equals(iconFile(file)), file);
+      }
+      const svg = await instance.request({ path: "/push/icon.svg" });
+      assert.match(svg.headers["content-type"], /^image\/svg\+xml/);
+      assert.ok(svg.bytes.equals(iconFile("icon.svg")));
+
+      // iOS fetches icons without cookies or HTTP authentication, so its icon
+      // is part of the page, and the policy of the page has to allow that.
+      const index = await instance.request({ path: "/push/" });
+      const embedded = index.text.match(/<link rel="apple-touch-icon" sizes="180x180" href="data:image\/png;base64,([A-Za-z0-9+/]+=*)">/);
+      assert.ok(embedded, "the page carries the icon for the iOS home screen");
+      assert.ok(Buffer.from(embedded[1], "base64").equals(iconFile("apple-touch-icon.png")));
+      assert.equal(
+        index.headers["content-security-policy"],
+        "default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; frame-ancestors 'none'",
+      );
     });
 
     await t.test("refuses what a foreign page can make a browser send", async () => {

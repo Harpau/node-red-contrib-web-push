@@ -52,10 +52,12 @@ function request(port, { method = "GET", path: requestPath, headers = {}, body }
       const chunks = [];
       res.on("data", (chunk) => chunks.push(chunk));
       res.on("end", () => {
-        const text = Buffer.concat(chunks).toString("utf8");
+        const bytes = Buffer.concat(chunks);
+        const text = bytes.toString("utf8");
         resolve({
           status: res.statusCode,
           headers: res.headers,
+          bytes,
           text,
           json: () => JSON.parse(text),
         });
