@@ -1,0 +1,69 @@
+<script type="text/javascript">
+(function() {
+  RED.nodes.registerType("web-push subscribe", {
+    category: "network",
+    color: "#E2D96E",
+    defaults: {
+      name: { value: "" },
+      config: { value: "", type: "web-push config", required: true },
+      path: { value: "/web-push", required: true, validate: RED.validators.regex(/^\/?[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*\/?$/) },
+      title: { value: "Node-RED" },
+      language: { value: "en" }
+    },
+    inputs: 0,
+    outputs: 1,
+    icon: "white-globe.svg",
+    paletteLabel: "web push subscribe",
+    label: function() {
+      return this.name || "web push " + (this.path || "subscribe");
+    },
+    outputLabels: ["subscription events"]
+  });
+})();
+</script>
+
+<script type="text/html" data-template-name="web-push subscribe">
+  <div class="form-row">
+    <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+    <input type="text" id="node-input-name">
+  </div>
+  <div class="form-row">
+    <label for="node-input-config"><i class="fa fa-bell"></i> Config</label>
+    <input type="text" id="node-input-config">
+  </div>
+  <div class="form-row">
+    <label for="node-input-path"><i class="fa fa-globe"></i> Path</label>
+    <input type="text" id="node-input-path" placeholder="/web-push">
+  </div>
+  <div class="form-row">
+    <label for="node-input-title"><i class="fa fa-header"></i> App title</label>
+    <input type="text" id="node-input-title">
+  </div>
+  <div class="form-row">
+    <label for="node-input-language"><i class="fa fa-language"></i> Language</label>
+    <select id="node-input-language">
+      <option value="en">English</option>
+      <option value="de">Deutsch</option>
+    </select>
+  </div>
+</script>
+
+<script type="text/html" data-help-name="web-push subscribe">
+  <p>Serves a small web app where browsers and iPhones subscribe to notifications.</p>
+  <h3>Outputs</h3>
+  <dl class="message-properties">
+    <dt>topic <span class="property-type">string</span></dt>
+    <dd><code>subscribed</code>, <code>updated</code> or <code>unsubscribed</code>.</dd>
+    <dt>payload <span class="property-type">object</span></dt>
+    <dd><code>name</code> (device name, if entered) and <code>endpointHost</code>.</dd>
+    <dt class="optional">subscription <span class="property-type">object</span></dt>
+    <dd>The stored subscription, for flows that keep their own list.</dd>
+  </dl>
+  <h3>Details</h3>
+  <p>The app is served on the Node-RED HTTP node server below <b>Path</b>, for example
+    <code>https://nodered.example.com/web-push/</code>. Web Push needs HTTPS (or localhost).</p>
+  <p>On iPhone and iPad (iOS 16.4 or later) open the page in Safari, add it with
+    <i>Share → Add to Home Screen</i> and enable notifications from the home screen app.</p>
+  <p>Anyone who can open the page can subscribe. Protect it with <code>httpNodeAuth</code>
+    or a reverse proxy if Node-RED is reachable from the internet.</p>
+</script>

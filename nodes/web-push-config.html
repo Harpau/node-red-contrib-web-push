@@ -1,0 +1,93 @@
+<script type="text/javascript">
+(function() {
+  RED.nodes.registerType("web-push config", {
+    category: "config",
+    defaults: {
+      name: { value: "" },
+      subject: { value: "", required: true, validate: RED.validators.regex(/^(mailto:\S+@\S+|https:\/\/\S+)$/) },
+      publicKey: { value: "", required: true, validate: RED.validators.regex(/^[A-Za-z0-9_-]{80,100}$/) },
+      maxSubscriptions: { value: 1000, required: true, validate: RED.validators.number() },
+      allowAnyEndpoint: { value: false }
+    },
+    credentials: {
+      privateKey: { type: "password" }
+    },
+    oneditprepare: function() {
+      const button = $("#web-push-config-generate");
+      const message = $("#web-push-config-generate-message");
+      button.on("click", function() {
+        button.prop("disabled", true);
+        $.ajax({ url: "web-push/vapid-keys", type: "POST" })
+          .done(function(keys) {
+            $("#node-config-input-publicKey").val(keys.publicKey).trigger("change");
+            $("#node-config-input-privateKey").val(keys.privateKey).trigger("change");
+            message.text("New key pair generated. Deploy to store it. Existing subscriptions stop working with a new key.");
+          })
+          .fail(function() {
+            message.text("Key generation failed.");
+          })
+          .always(function() {
+            button.prop("disabled", false);
+          });
+      });
+    },
+    label: function() {
+      return this.name || "web push config";
+    }
+  });
+})();
+</script>
+
+<script type="text/html" data-template-name="web-push config">
+  <div class="form-row">
+    <label for="node-config-input-name"><i class="fa fa-tag"></i> Name</label>
+    <input type="text" id="node-config-input-name">
+  </div>
+  <div class="form-row">
+    <label for="node-config-input-subject"><i class="fa fa-envelope"></i> Subject</label>
+    <input type="text" id="node-config-input-subject" placeholder="mailto:admin@example.com">
+  </div>
+  <div class="form-row">
+    <label for="node-config-input-publicKey"><i class="fa fa-key"></i> Public key</label>
+    <input type="text" id="node-config-input-publicKey">
+  </div>
+  <div class="form-row">
+    <label for="node-config-input-privateKey"><i class="fa fa-lock"></i> Private key</label>
+    <input type="password" id="node-config-input-privateKey">
+  </div>
+  <div class="form-row">
+    <label></label>
+    <button type="button" class="red-ui-button" id="web-push-config-generate"><i class="fa fa-refresh"></i> Generate VAPID keys</button>
+    <div class="form-tips" id="web-push-config-generate-message" style="margin-top: 6px;"></div>
+  </div>
+  <div class="form-row">
+    <label for="node-config-input-maxSubscriptions"><i class="fa fa-users"></i> Max. subscriptions</label>
+    <input type="number" id="node-config-input-maxSubscriptions" min="1">
+  </div>
+  <div class="form-row">
+    <label for="node-config-input-allowAnyEndpoint"><i class="fa fa-globe"></i> Endpoints</label>
+    <input type="checkbox" id="node-config-input-allowAnyEndpoint" style="width: auto; vertical-align: top;">
+    <span>Allow push services other than the known browser services</span>
+  </div>
+</script>
+
+<script type="text/html" data-help-name="web-push config">
+  <p>VAPID identity and subscription store for standard Web Push.</p>
+  <h3>Properties</h3>
+  <dl class="message-properties">
+    <dt>Subject <span class="property-type">string</span></dt>
+    <dd>Contact for the push services: a <code>mailto:</code> address or an <code>https:</code> URL.
+      Do not use <code>https://localhost</code>; Apple rejects it.</dd>
+    <dt>Public key / Private key <span class="property-type">string</span></dt>
+    <dd>VAPID key pair in base64url. Use <b>Generate VAPID keys</b> once and deploy.
+      The private key is stored as a Node-RED credential. Browsers bind each subscription to the
+      public key, so a new key pair invalidates all existing subscriptions.</dd>
+    <dt>Max. subscriptions <span class="property-type">number</span></dt>
+    <dd>Upper limit for stored subscriptions. Default 1000.</dd>
+    <dt>Endpoints <span class="property-type">boolean</span></dt>
+    <dd>By default only the push services of Chrome/Android, Firefox, Safari/Apple and Edge/Windows
+      are accepted. This keeps crafted subscriptions from making Node-RED send requests to other hosts.</dd>
+  </dl>
+  <h3>Details</h3>
+  <p>Subscriptions are stored in <code>&lt;userDir&gt;/web-push/&lt;config-id&gt;.json</code>.</p>
+</script>
