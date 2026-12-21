@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.7.1 (2026-12-21, not published to npm)
+
+### Fixed
+
+- `web-push subscribe`: the hint below **Address** no longer promises the
+  address of the editor to an editor that has none to give. An empty field
+  stands for the address of the editor only where the editor itself was
+  loaded over HTTPS. The hint said "Empty: the address of this editor." in
+  every editor, while an editor that was loaded without HTTPS showed the row
+  **Page** with a placeholder, without a link and without a QR code. The hint
+  now ends with the sentence that is true in the editor at hand: an editor
+  without HTTPS says that its own address is of no use to devices, and that
+  there is no link and no QR code without an address in the field. What the
+  dialog does is unchanged.
+- The help of the node says what the row **Page** shows in an editor that was
+  loaded without HTTPS.
+
 ## 0.7.0 (2026-12-21, not published to npm)
 
 Comfort for the subscription page and the editor: a device can test itself

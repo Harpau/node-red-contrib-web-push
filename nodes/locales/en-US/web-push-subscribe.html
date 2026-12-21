@@ -26,8 +26,11 @@
       the path, beginning with <code>https://</code>. Only the dialog uses it. With it, the row
       <b>Page</b> shows the address of the page as a link and as a QR code, which a phone or
       tablet scans with its camera. With an empty field the dialog takes the address of the
-      editor, if the editor itself was loaded over HTTPS. The QR code holds the address of the
-      page and nothing else, so a registration code still has to be passed on by other means.</dd>
+      editor, if the editor itself was loaded over HTTPS. An editor that was loaded without
+      HTTPS has no address that devices could use: the row then shows the address with a
+      placeholder, without a link and without a QR code, until the field holds an address. The
+      QR code holds the address of the page and nothing else, so a registration code still has
+      to be passed on by other means.</dd>
     <dt>App title <span class="property-type">string</span></dt>
     <dd>Title of the page. Devices suggest it as the name when the page is added to the home
       screen, where it can still be changed. Home screens shorten long names: up to about 12
