@@ -20,7 +20,9 @@
     },
     "hint": {
       "path": "Path of the page below the address of Node-RED.",
-      "publicUrl": "Address under which devices reach Node-RED over HTTPS. It is only used for the link and the QR code below. Empty: the address of this editor.",
+      "publicUrl": "Address under which devices reach Node-RED over HTTPS. It is only used for the link and the QR code below.",
+      "publicUrlEditor": "Empty: the address of this editor.",
+      "publicUrlNeeded": "This editor was loaded without HTTPS, so its own address is of no use to devices. Without an address in this field there is no link and no QR code.",
       "publicUrlInvalid": "The address has to begin with https:// and must not contain a user name, a query or a fragment.",
       "host": "Node-RED address",
       "page": "Devices open this address.",

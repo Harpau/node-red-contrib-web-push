@@ -192,6 +192,12 @@
       address.on("change input", showPage);
       showPage();
 
+      // What an empty Address field means depends on how this editor was
+      // loaded: its own address stands in for the field only with HTTPS.
+      // The hint below the field ends with the sentence that is true here.
+      $("#web-push-subscribe-address-editor").toggle(editorBase() !== null);
+      $("#web-push-subscribe-address-needed").toggle(editorBase() === null);
+
       // Below the code: what it does, or a warning when it is missing or too short.
       const code = $("#node-input-code");
       const checkCode = function() {
@@ -240,7 +246,11 @@
   <div class="form-row">
     <label for="node-input-publicUrl"><i class="fa fa-link"></i> <span data-i18n="web-push-subscribe.label.publicUrl"></span></label>
     <input type="text" id="node-input-publicUrl" placeholder="https://nodered.example.com" autocomplete="off" spellcheck="false">
-    <div class="web-push-hint" data-i18n="web-push-subscribe.hint.publicUrl"></div>
+    <div class="web-push-hint">
+      <span data-i18n="web-push-subscribe.hint.publicUrl"></span>
+      <span id="web-push-subscribe-address-editor" style="display: none;" data-i18n="web-push-subscribe.hint.publicUrlEditor"></span>
+      <span id="web-push-subscribe-address-needed" style="display: none;" data-i18n="web-push-subscribe.hint.publicUrlNeeded"></span>
+    </div>
     <div class="form-tips" id="web-push-subscribe-address-warning" style="display: none; margin-top: 6px;" data-i18n="web-push-subscribe.hint.publicUrlInvalid"></div>
   </div>
   <div class="form-row" id="web-push-subscribe-page-row">

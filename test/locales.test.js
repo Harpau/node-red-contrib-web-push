@@ -382,6 +382,51 @@ test("what a dialog fills in by itself does not make it wider either", () => {
   assert.doesNotMatch(nodeHtml(subscribe), /canvas\.style\b/);
 });
 
+test("the hint of the address promises the address of the editor only to an editor with HTTPS", () => {
+  // An empty Address field stands for the address of the editor, but only
+  // where the editor was loaded over HTTPS (editorBase). The hint below the
+  // field therefore has two endings, and the script shows the one that is
+  // true in the editor at hand. Until 0.7.0 the hint promised the address of
+  // the editor to every editor, and one without HTTPS showed no link.
+  const subscribe = NODE_SETS[1];
+  const html = nodeHtml(subscribe);
+  const elements = templateElements(subscribe);
+  const endings = [
+    ["web-push-subscribe.hint.publicUrlEditor", "web-push-subscribe-address-editor", "!=="],
+    ["web-push-subscribe.hint.publicUrlNeeded", "web-push-subscribe-address-needed", "==="],
+  ];
+  const fixed = elements.find((element) => element.attributes.includes('data-i18n="web-push-subscribe.hint.publicUrl"'));
+  assert.ok(fixed, "the hint has no fixed part");
+  const hint = fixed.around.at(-1);
+  assert.match(hint.attributes, /\bclass="web-push-hint"/);
+  for (const [key, id, comparison] of endings) {
+    const element = elements.find((candidate) => candidate.attributes.includes(`data-i18n="${key}"`));
+    assert.ok(element, `${key} is not in the dialog`);
+    assert.equal(element.around.at(-1), hint, `${key} is not part of the hint of the field`);
+    assert.ok(element.attributes.includes(`id="${id}"`), `${key} has another id`);
+    // Neither ending shows before the script has looked at the editor.
+    assert.match(element.attributes, /\bstyle="display: none;"/, `${key} shows without the script`);
+    assert.equal(count(html, new RegExp(`\\$\\("#${id}"\\)\\.toggle\\(`, "g")), 1, `${id} is shown in more than one place`);
+    assert.ok(html.includes(`$("#${id}").toggle(editorBase() ${comparison} null);`), `${id} does not follow the editor`);
+  }
+  // The same rule decides whether the row Page takes the address of the editor.
+  assert.match(html, /function editorBase\(\) \{\n {4}return window\.location\.protocol === "https:" \? window\.location\.origin : null;\n {2}\}/);
+  assert.match(html, /const base = typed === "" \? editorBase\(\) : publicBase\(typed\);/);
+  // The part that every editor shows says nothing about an empty field, and
+  // the help of the field says what an editor without HTTPS shows.
+  const withoutHttps = { "en-US": /\bwithout\s+HTTPS\b/, de: /\bohne\s+HTTPS\b/ };
+  assert.deepEqual(Object.keys(withoutHttps), LANGUAGES);
+  for (const language of LANGUAGES) {
+    const texts = loadCatalog(language, subscribe);
+    assert.doesNotMatch(texts.get("web-push-subscribe.hint.publicUrl"), /editor/i, language);
+    assert.match(texts.get("web-push-subscribe.hint.publicUrlNeeded"), withoutHttps[language], language);
+    const label = texts.get("web-push-subscribe.label.publicUrl");
+    const entry = new RegExp(`<dt[^>]*>${label} <span[^>]*>[^<]*</span></dt>\\s*<dd>([\\s\\S]*?)</dd>`).exec(read(helpPath(language, subscribe)));
+    assert.ok(entry, `${language}: the help has no entry for ${label}`);
+    assert.match(entry[1], withoutHttps[language], `${language}: the help of ${label} says nothing about an editor without HTTPS`);
+  }
+});
+
 test("a choice with a long option is as wide as the text fields, so that the option is not cut off", () => {
   const widened = [];
   for (const set of NODE_SETS) {
