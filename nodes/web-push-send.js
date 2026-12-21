@@ -14,6 +14,11 @@ const { ID_PATTERN, describeStoreError } = require("../lib/subscription-store");
 const { SubscriptionError } = require("../lib/subscriptions");
 
 const CONCURRENCY = 10;
+// Where the title, the click URL and the icon of a node come from: a text
+// of the node itself ("str"), or the name of a place to read for each
+// message. Nodes saved before the choice existed carry texts.
+const SOURCE_TYPES = new Set(["str", "msg", "flow", "global", "env"]);
+const SOURCED_DEFAULTS = Object.freeze(["title", "url", "icon"]);
 
 const STATUS = Object.freeze({
   invalidConfig: Object.freeze({ fill: "red", shape: "ring", text: "invalid config" }),
@@ -94,6 +99,10 @@ module.exports = function registerWebPushSendNode(RED, dependencies = {}) {
       icon: config.icon,
       tag: config.tag,
     };
+    node.defaultTypes = Object.fromEntries(SOURCED_DEFAULTS.map((field) => {
+      const type = config[`${field}Type`];
+      return [field, SOURCE_TYPES.has(type) ? type : "str"];
+    }));
     node.sendOptionConfig = {
       ttl: config.ttl,
       urgency: config.urgency,
@@ -113,6 +122,34 @@ module.exports = function registerWebPushSendNode(RED, dependencies = {}) {
     } else {
       setStatus(STATUS.ready);
     }
+
+    /**
+     * What a setting names for this message: a property of the message, a
+     * context value or an environment variable. Like the switch and change
+     * nodes, this takes what cannot be read as not set.
+     */
+    const readSource = (name, type, msg) => new Promise((resolve) => {
+      if (typeof name !== "string" || name.trim() === "") {
+        resolve(undefined);
+        return;
+      }
+      try {
+        RED.util.evaluateNodeProperty(name, type, node, msg, (error, value) => resolve(error ? undefined : value));
+      } catch {
+        resolve(undefined);
+      }
+    });
+
+    /** Title, click URL, icon and tag for one message, where msg.payload does not set them. */
+    const defaultsFor = async (msg) => {
+      const defaults = { ...node.defaults };
+      for (const field of SOURCED_DEFAULTS) {
+        if (node.defaultTypes[field] !== "str") {
+          defaults[field] = await readSource(node.defaults[field], node.defaultTypes[field], msg);
+        }
+      }
+      return defaults;
+    };
 
     node.on("input", async (msg, nodeSend, done) => {
       const forward = nodeSend || ((messages) => node.send(messages));
@@ -143,7 +180,7 @@ module.exports = function registerWebPushSendNode(RED, dependencies = {}) {
       let notification;
       let options;
       try {
-        notification = buildNotification(msg.payload, node.defaults);
+        notification = buildNotification(msg.payload, await defaultsFor(msg));
         options = requestOptions(
           buildSendOptions(mergeSendOptions(node.sendOptionConfig, msg.pushOptions)),
           node.pushConfig.getVapidDetails(),

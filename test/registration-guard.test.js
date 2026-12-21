@@ -9,6 +9,7 @@ const {
   MAX_WRONG_CODES,
   MIN_CODE_LENGTH,
   WRONG_CODE_WINDOW_MS,
+  KeyedRateWindow,
   RateWindow,
   RegistrationGuard,
   codesMatch,
@@ -46,6 +47,59 @@ test("a rate window with limit 0 never blocks and keeps no events", () => {
   }
   assert.equal(window.retryAfterMs(), 0);
   assert.equal(window.events.length, 0);
+});
+
+test("a keyed rate window counts for every key on its own", () => {
+  const now = clock();
+  const windows = new KeyedRateWindow({ limit: 2, windowMs: 1000, now });
+  // A key that never did anything may go ahead, and asking keeps nothing.
+  assert.equal(windows.retryAfterMs("tablet"), 0);
+  assert.equal(windows.windows.size, 0);
+  windows.record("tablet");
+  now.advance(400);
+  windows.record("tablet");
+  assert.equal(windows.retryAfterMs("tablet"), 600);
+  // What one device did does not hold another one back.
+  assert.equal(windows.retryAfterMs("phone"), 0);
+  windows.record("phone");
+  assert.equal(windows.retryAfterMs("phone"), 0);
+  now.advance(600);
+  assert.equal(windows.retryAfterMs("tablet"), 0);
+  windows.record("tablet");
+  assert.equal(windows.retryAfterMs("tablet"), 400);
+  // Names that objects have by themselves are keys like any other.
+  for (const key of ["constructor", "__proto__", "toString"]) {
+    assert.equal(windows.retryAfterMs(key), 0, key);
+    windows.record(key);
+    windows.record(key);
+    assert.equal(windows.retryAfterMs(key), 1000, key);
+  }
+});
+
+test("a keyed rate window forgets keys that have been quiet for the whole time", () => {
+  const now = clock();
+  const windows = new KeyedRateWindow({ limit: 5, windowMs: 1000, now });
+  for (let device = 0; device < 50; device += 1) {
+    windows.record(`device-${device}`);
+  }
+  assert.equal(windows.windows.size, 50);
+  now.advance(500);
+  windows.record("device-0");
+  now.advance(500);
+  // The next new key makes room: only the device that was active since stays.
+  windows.record("late");
+  assert.deepEqual([...windows.windows.keys()], ["device-0", "late"]);
+  assert.equal(windows.windows.get("device-0").events.length, 1);
+  // A key that was dropped starts again with an empty window.
+  assert.equal(windows.retryAfterMs("device-7"), 0);
+});
+
+test("a keyed rate window with limit 0 never blocks", () => {
+  const windows = new KeyedRateWindow({ limit: 0, windowMs: 1000, now: clock() });
+  for (let count = 0; count < 100; count += 1) {
+    windows.record("tablet");
+  }
+  assert.equal(windows.retryAfterMs("tablet"), 0);
 });
 
 test("codes are compared as a whole", () => {

@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 
-const { APP_JS, TEXTS, renderIndexHtml } = require("../lib/client-assets");
+const { APP_JS, DEFAULT_LANGUAGE, TEXTS, isLanguage, pickLanguage, renderIndexHtml } = require("../lib/client-assets");
 const { createBrowserSubscription, createStorage, keyBuffer, openPage } = require("./helpers/fake-browser");
 const { createVapidKeys } = require("./helpers/fixtures");
 
@@ -20,7 +20,7 @@ const blocked = () => [403, { error: "device is blocked", reason: "blocked" }];
 const codeRequired = () => [403, { error: "registration code required", reason: "code-required" }];
 // Where the page keeps the endpoint of a subscription it gave up.
 const REPLACES_KEY = "web-push-replaces:/push/";
-const NOTHING_OFFERED = { enable: false, disable: false, name: false, code: false };
+const NOTHING_OFFERED = { enable: false, disable: false, test: false, name: false, saveName: false, code: false };
 
 /** A subscription that the browser made with another server key than the page now has. */
 function subscriptionOfOldKey() {
@@ -33,14 +33,154 @@ test("the page script and the embedded configuration are well-formed", () => {
   assert.equal(html.includes("<script>alert(1)"), false);
   const config = JSON.parse(html.match(/<script id="web-push-config" type="application\/json">([\s\S]*?)<\/script>/)[1]);
   assert.equal(config.codeRequired, true);
-  assert.deepEqual(Object.keys(config.texts.reasons), ["code-required", "code-invalid", "code-locked", "rate-limited"]);
+  assert.deepEqual(Object.keys(config.texts.reasons), [
+    "code-required",
+    "code-invalid",
+    "code-locked",
+    "rate-limited",
+    "not-registered",
+    "expired",
+    "too-many-requests",
+  ]);
   assert.deepEqual(Object.keys(TEXTS.en), Object.keys(TEXTS.de));
   assert.deepEqual(Object.keys(TEXTS.en.reasons), Object.keys(TEXTS.de.reasons));
+  // No text of one language was left in the other, and none is empty.
+  for (const key of Object.keys(TEXTS.en)) {
+    if (key !== "reasons") {
+      assert.notEqual(TEXTS.en[key], TEXTS.de[key], key);
+      assert.ok(TEXTS.en[key].length > 0 && TEXTS.de[key].length > 0, key);
+    }
+  }
+  for (const key of Object.keys(TEXTS.en.reasons)) {
+    assert.notEqual(TEXTS.en.reasons[key], TEXTS.de.reasons[key], key);
+  }
+});
+
+test("the page says what it is for, in its language and with its title", () => {
+  const german = renderIndexHtml(page({ title: "Haus & <Hof>" }));
+  assert.match(german, /<html lang="de">/);
+  assert.ok(german.includes('<p id="intro">Hier lässt sich einstellen, ob dieses Gerät Benachrichtigungen von „Haus &amp; &lt;Hof&gt;“ erhält.</p>'));
+  const english = renderIndexHtml(page({ title: "Home", language: "en" }));
+  assert.match(english, /<html lang="en">/);
+  assert.ok(english.includes('<p id="intro">Here you choose whether this device receives notifications from “Home”.</p>'));
+  // A title is text, also where it looks like a pattern of String.replace().
+  assert.ok(renderIndexHtml(page({ title: "A $& B $1" })).includes("von „A $&amp; B $1“ erhält"));
+  // Every button carries its text, and an unknown language means English.
+  for (const [id, key] of [["enable", "enable"], ["disable", "disable"], ["test", "test"], ["save-name", "saveName"]]) {
+    assert.ok(german.includes(`>${texts[key]}</button>`), id);
+    assert.match(german, new RegExp(`<button id="${id}" type="button"[^>]* hidden>`), id);
+  }
+  for (const language of ["fr", "constructor", "__proto__", undefined]) {
+    assert.match(renderIndexHtml(page({ language })), /<html lang="en">/, String(language));
+  }
+});
+
+test("the language of a browser is read from its Accept-Language header", () => {
+  assert.equal(DEFAULT_LANGUAGE, "en");
+  const cases = [
+    // What browsers send.
+    ["de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7", "de"],
+    ["en-US,en;q=0.9,de;q=0.8", "en"],
+    ["de", "de"],
+    ["DE-at", "de"],
+    ["fr-FR,fr;q=0.9,de;q=0.5,en;q=0.4", "de"],
+    ["fr-FR,fr;q=0.9", "en"],
+    // The weights decide, not the order.
+    ["en;q=0.3,de;q=0.9", "de"],
+    ["de;q=0.3,en;q=0.9", "en"],
+    // Equal weights: the first one.
+    ["de,en", "de"],
+    ["en,de", "en"],
+    // A weight of 0 means "not this language".
+    ["de;q=0,fr", "en"],
+    ["de;q=0", "en"],
+    // "*" stands for any language, and the page then uses its default.
+    ["fr,*;q=0.8,de;q=0.5", "en"],
+    ["*", "en"],
+    // White space, other parameters, and what is no header at all.
+    [" de ; q=0.8 , en ; q=0.2 ", "de"],
+    ["de;level=1;q=0.1,en;q=0.2", "en"],
+    // A weight that is none takes its language out, like a weight of 0.
+    ["de;q=abc,en;q=0.1", "en"],
+    ["de;q=1.5,en;q=0.1", "en"],
+    ["de;q=0.5.5,en;q=0.1", "en"],
+    ["de;q=,en;q=0.1", "en"],
+    ["de;q=-1,en;q=0.1", "en"],
+    // Only digits and a point make a weight, however else a number is written.
+    ["de;q=1e0,en;q=0.1", "en"],
+    ["de;q=+1,en;q=0.1", "en"],
+    ["de;q=0x1,en;q=0.1", "en"],
+    // The name of the weight in capitals.
+    ["de;Q=0,en;q=0.1", "en"],
+    ["en;Q=0.2,de;Q=0.7", "de"],
+    ["", "en"],
+    [",,;;", "en"],
+    ["constructor,__proto__,toString", "en"],
+    [undefined, "en"],
+    [null, "en"],
+    [["de"], "en"],
+    [{ toString: () => "de" }, "en"],
+  ];
+  for (const [header, language] of cases) {
+    assert.equal(pickLanguage(header), language, JSON.stringify(header));
+  }
+  // What follows the first 1000 characters is not read.
+  assert.equal(pickLanguage(`${"fr,".repeat(333)}xde`), "en");
+  assert.equal(pickLanguage(`${"fr,".repeat(332)}de`), "de");
+  assert.equal(pickLanguage(`${"x".repeat(200_000)},de`), "en");
+
+  // Only the languages that the page has texts for count as languages.
+  assert.deepEqual(Object.keys(TEXTS).filter(isLanguage), ["de", "en"]);
+  for (const name of ["fr", "", "constructor", "__proto__", "toString", undefined, null, 5]) {
+    assert.equal(isLanguage(name), false, String(name));
+  }
+});
+
+test("the page follows the colour scheme of the device", () => {
+  const html = renderIndexHtml(page());
+  // The browser draws its own parts to match, also before the style is read.
+  assert.match(html, /<meta name="color-scheme" content="light dark">/);
+  const style = html.match(/<style>([\s\S]*?)<\/style>/)[1];
+  const light = style.match(/:root \{ color-scheme: light dark; ([^}]*)\}/)[1];
+  const dark = style.match(/@media \(prefers-color-scheme: dark\) \{\s*:root \{ ([^}]*)\}/)[1];
+  const colours = (rule) => Object.fromEntries([...rule.matchAll(/(--[a-z-]+): (#[0-9a-f]{3,6});/g)].map(([, name, value]) => [name, value]));
+  const schemes = { light: colours(light), dark: colours(dark) };
+  assert.deepEqual(Object.keys(schemes.dark), Object.keys(schemes.light));
+  assert.equal(Object.keys(schemes.light).length, 8);
+  // Every colour the rules below use is one of these, each of them is used,
+  // and no rule names a colour of its own, which would stay in both schemes.
+  const rules = style.replace(/:root \{[^}]*\}/g, "");
+  const used = new Set([...rules.matchAll(/var\((--[a-z-]+)\)/g)].map(([, name]) => name));
+  assert.deepEqual([...used].sort(), Object.keys(schemes.light).sort());
+  assert.doesNotMatch(rules, /#[0-9a-f]{3,8}\b|\brgba?\(|\bhsla?\(|\b(white|black)\b/i);
+  assert.match(rules, /\n {2}body \{[^}]*background: var\(--page\); color: var\(--text\);/);
+
+  // Relative luminance and contrast as WCAG 2 defines them.
+  const luminance = (hex) => {
+    const full = hex.length === 4 ? `#${[...hex.slice(1)].map((c) => c + c).join("")}` : hex;
+    const [r, g, b] = [1, 3, 5].map((at) => parseInt(full.slice(at, at + 2), 16) / 255)
+      .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (a, b) => {
+    const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (high + 0.05) / (low + 0.05);
+  };
+  for (const [scheme, c] of Object.entries(schemes)) {
+    // Text needs 4.5 to 1, the outline of a field or button 3 to 1.
+    assert.ok(contrast(c["--text"], c["--page"]) >= 7, `${scheme}: text`);
+    assert.ok(contrast(c["--muted"], c["--page"]) >= 4.5, `${scheme}: hints`);
+    assert.ok(contrast(c["--on-accent"], c["--accent"]) >= 4.5, `${scheme}: button text`);
+    assert.ok(contrast(c["--quiet"], c["--page"]) >= 4.5, `${scheme}: text of the second button`);
+    assert.ok(contrast(c["--text"], c["--field"]) >= 7, `${scheme}: text in a field`);
+    assert.ok(contrast(c["--accent"], c["--page"]) >= 3, `${scheme}: button against the page`);
+    assert.ok(contrast(c["--field-border"], c["--page"]) >= 3, `${scheme}: outline of a field`);
+  }
 });
 
 test("without a registration code one tap subscribes the device", async () => {
   const app = await openPage({ page: page(), respond: accept });
-  assert.deepEqual(app.view(), { status: texts.disabled, hint: "", enable: true, disable: false, name: true, code: false });
+  assert.deepEqual(app.view(), { status: texts.disabled, hint: "", enable: true, disable: false, test: false, name: true, saveName: false, code: false });
   assert.equal(app.state.requests.length, 0);
 
   app.element("name").value = "Tablet";
@@ -52,13 +192,13 @@ test("without a registration code one tap subscribes the device", async () => {
   assert.deepEqual(Object.keys(body), ["subscription", "name", "appUrl"]);
   assert.equal(body.name, "Tablet");
   assert.equal(body.subscription.endpoint, app.state.subscription.endpoint);
-  assert.deepEqual(app.view(), { status: texts.enabled, hint: "", enable: false, disable: true, name: false, code: false });
+  assert.deepEqual(app.view(), { status: texts.enabled, hint: "", enable: false, disable: true, test: true, name: true, saveName: false, code: false });
 });
 
 test("with a registration code the page asks for it before anything else", async () => {
   const answers = [[403, { error: "registration code is not correct", reason: "code-invalid" }], accept()];
   const app = await openPage({ page: page({ codeRequired: true }), respond: () => answers.shift() });
-  assert.deepEqual(app.view(), { status: texts.disabled, hint: "", enable: true, disable: false, name: true, code: true });
+  assert.deepEqual(app.view(), { status: texts.disabled, hint: "", enable: true, disable: false, test: false, name: true, saveName: false, code: true });
 
   // No code: nothing is sent and the browser is not asked for permission.
   await app.element("enable").click();
@@ -71,7 +211,7 @@ test("with a registration code the page asks for it before anything else", async
   app.element("code").value = "wrong-code";
   await app.element("enable").click();
   assert.equal(app.state.requests[0].body.code, "wrong-code");
-  assert.deepEqual(app.view(), { status: texts.disabled, hint: texts.reasons["code-invalid"], enable: true, disable: false, name: true, code: true });
+  assert.deepEqual(app.view(), { status: texts.disabled, hint: texts.reasons["code-invalid"], enable: true, disable: false, test: false, name: true, saveName: false, code: true });
   assert.equal(app.element("code").value, "wrong-code");
 
   // Right code: the browser keeps its subscription, only the server call is repeated.
@@ -79,7 +219,7 @@ test("with a registration code the page asks for it before anything else", async
   await app.element("enable").click();
   assert.equal(app.state.requests[1].body.code, CODE);
   assert.equal(app.state.requests[1].body.subscription.endpoint, app.state.requests[0].body.subscription.endpoint);
-  assert.deepEqual(app.view(), { status: texts.enabled, hint: "", enable: false, disable: true, name: false, code: false });
+  assert.deepEqual(app.view(), { status: texts.enabled, hint: "", enable: false, disable: true, test: true, name: true, saveName: false, code: false });
   assert.equal(app.element("code").value, "");
 });
 
@@ -88,7 +228,7 @@ test("a known device refreshes its entry without code or questions", async () =>
   const app = await openPage({ page: page({ codeRequired: true }), subscription, permission: "granted", respond: () => [200, { ok: true }] });
   assert.deepEqual(app.state.requests.map(({ path, body }) => [path, Object.keys(body)]), [["subscribe", ["subscription", "appUrl"]]]);
   assert.equal(app.state.requests[0].body.subscription.endpoint, subscription.endpoint);
-  assert.deepEqual(app.view(), { status: texts.enabled, hint: "", enable: false, disable: true, name: false, code: false });
+  assert.deepEqual(app.view(), { status: texts.enabled, hint: "", enable: false, disable: true, test: true, name: true, saveName: false, code: false });
 });
 
 test("a device the server no longer knows is asked for the code", async () => {
@@ -100,7 +240,7 @@ test("a device the server no longer knows is asked for the code", async () => {
     permission: "granted",
     respond: () => answers.shift(),
   });
-  assert.deepEqual(app.view(), { status: texts.disabled, hint: texts.reasons["code-required"], enable: true, disable: false, name: true, code: true });
+  assert.deepEqual(app.view(), { status: texts.disabled, hint: texts.reasons["code-required"], enable: true, disable: false, test: false, name: true, saveName: false, code: true });
 
   app.element("code").value = CODE;
   await app.element("enable").click();
@@ -112,7 +252,7 @@ test("the server's answer to an unexpected code request shows the field", async 
   const answers = [[403, { error: "registration code required", reason: "code-required" }]];
   const app = await openPage({ page: page({ codeRequired: false }), respond: () => answers.shift() });
   await app.element("enable").click();
-  assert.deepEqual(app.view(), { status: texts.disabled, hint: texts.reasons["code-required"], enable: true, disable: false, name: true, code: true });
+  assert.deepEqual(app.view(), { status: texts.disabled, hint: texts.reasons["code-required"], enable: true, disable: false, test: false, name: true, saveName: false, code: true });
 });
 
 test("other refusals are shown and leave the device unsubscribed", async () => {
@@ -122,7 +262,7 @@ test("other refusals are shown and leave the device unsubscribed", async () => {
     permission: "granted",
     respond: () => [507, { error: "subscription limit reached" }],
   });
-  assert.deepEqual(limit.view(), { status: texts.disabled, hint: `${texts.failed} subscription limit reached`, enable: true, disable: false, name: true, code: false });
+  assert.deepEqual(limit.view(), { status: texts.disabled, hint: `${texts.failed} subscription limit reached`, enable: true, disable: false, test: false, name: true, saveName: false, code: false });
 
   for (const reason of ["code-locked", "rate-limited"]) {
     const app = await openPage({ page: page({ codeRequired: true }), respond: () => [429, { error: "try again later", reason }] });
@@ -145,7 +285,7 @@ test("a failed refresh does not claim that the device is unsubscribed", async ()
     permission: "granted",
     respond: () => { throw new TypeError("Failed to fetch"); },
   });
-  assert.deepEqual(offline.view(), { status: "", hint: `${texts.failed} Failed to fetch`, enable: false, disable: false, name: false, code: false });
+  assert.deepEqual(offline.view(), { status: "", hint: `${texts.failed} Failed to fetch`, enable: false, disable: false, test: false, name: false, saveName: false, code: false });
 
   const broken = await openPage({
     page: page(),
@@ -163,7 +303,7 @@ test("disabling removes the subscription on the server and in the browser", asyn
   await app.element("disable").click();
   assert.deepEqual(app.state.requests.at(-1), { path: "unsubscribe", body: { endpoint: subscription.endpoint }, headers: { "Content-Type": "application/json" } });
   assert.equal(app.state.subscription, null);
-  assert.deepEqual(app.view(), { status: texts.disabled, hint: "", enable: true, disable: false, name: true, code: true });
+  assert.deepEqual(app.view(), { status: texts.disabled, hint: "", enable: true, disable: false, test: false, name: true, saveName: false, code: true });
 });
 
 test("blocked notifications are reported instead of asked for again", async () => {
@@ -196,7 +336,7 @@ test("after a change of the server key the device renews its subscription on its
   assert.equal(body.replaces, old.endpoint);
   assert.equal(body.subscription.endpoint, app.state.subscription.endpoint);
   assert.notEqual(body.subscription.endpoint, old.endpoint);
-  assert.deepEqual(app.view(), { status: texts.enabled, hint: "", enable: false, disable: true, name: false, code: false });
+  assert.deepEqual(app.view(), { status: texts.enabled, hint: "", enable: false, disable: true, test: true, name: true, saveName: false, code: false });
   assert.equal(app.storage.items.size, 0);
 
   // The next visit is a refresh like any other.
@@ -241,7 +381,7 @@ test("when the browser wants a tap for the new subscription, the page asks for o
   assert.equal(app.state.subscribeCalls, 1);
   assert.equal(app.state.requests.length, 0);
   // Only the button: the device keeps its name, so the page does not ask for one either.
-  const renewView = { status: texts.disabled, hint: texts.renew, enable: true, disable: false, name: false, code: false };
+  const renewView = { status: texts.disabled, hint: texts.renew, enable: true, disable: false, test: false, name: false, saveName: false, code: false };
   assert.deepEqual(app.view(), renewView);
   assert.equal(app.storage.items.get(REPLACES_KEY), old.endpoint);
 
@@ -257,7 +397,7 @@ test("when the browser wants a tap for the new subscription, the page asks for o
   assert.deepEqual(Object.keys(body), ["subscription", "name", "appUrl", "replaces"]);
   assert.equal(body.name, "");
   assert.equal(body.replaces, old.endpoint);
-  assert.deepEqual(later.view(), { status: texts.enabled, hint: "", enable: false, disable: true, name: false, code: false });
+  assert.deepEqual(later.view(), { status: texts.enabled, hint: "", enable: false, disable: true, test: true, name: true, saveName: false, code: false });
   assert.equal(later.storage.items.size, 0);
 });
 
@@ -265,7 +405,7 @@ test("a renewal that the server cannot match needs the code like a new device", 
   // On its own: the server removed the entry in the meantime.
   const answers = [codeRequired(), accept()];
   const app = await openPage({ page: page({ codeRequired: true }), subscription: subscriptionOfOldKey(), permission: "granted", respond: () => answers.shift() });
-  assert.deepEqual(app.view(), { status: texts.disabled, hint: texts.reasons["code-required"], enable: true, disable: false, name: true, code: true });
+  assert.deepEqual(app.view(), { status: texts.disabled, hint: texts.reasons["code-required"], enable: true, disable: false, test: false, name: true, saveName: false, code: true });
   assert.equal(app.storage.items.size, 0);
   app.element("code").value = CODE;
   await app.element("enable").click();
@@ -284,7 +424,7 @@ test("a renewal that the server cannot match needs the code like a new device", 
   assert.equal(tapped.view().code, false);
   await tapped.element("enable").click();
   assert.equal(tapped.state.requests[0].body.replaces, old.endpoint);
-  assert.deepEqual(tapped.view(), { status: texts.disabled, hint: texts.reasons["code-required"], enable: true, disable: false, name: true, code: true });
+  assert.deepEqual(tapped.view(), { status: texts.disabled, hint: texts.reasons["code-required"], enable: true, disable: false, test: false, name: true, saveName: false, code: true });
   assert.equal(tapped.storage.items.size, 0);
   // From here on the code is needed before anything is sent.
   await tapped.element("enable").click();
@@ -326,7 +466,7 @@ test("a browser without storage renews for as long as the page stays open", asyn
     subscribeNeedsTap: true,
     respond: refresh,
   });
-  assert.deepEqual(tapped.view(), { status: texts.disabled, hint: texts.renew, enable: true, disable: false, name: false, code: false });
+  assert.deepEqual(tapped.view(), { status: texts.disabled, hint: texts.renew, enable: true, disable: false, test: false, name: false, saveName: false, code: false });
   await tapped.element("enable").click();
   assert.equal(tapped.state.requests[0].body.replaces, old.endpoint);
   assert.equal("code" in tapped.state.requests[0].body, false);
@@ -373,5 +513,228 @@ test("disabling also forgets a renewal that was still open", async () => {
   await app.element("disable").click();
   assert.equal(app.state.requests.at(-1).path, "unsubscribe");
   assert.equal(storage.items.size, 0);
-  assert.deepEqual(app.view(), { status: texts.disabled, hint: "", enable: true, disable: false, name: true, code: false });
+  assert.deepEqual(app.view(), { status: texts.disabled, hint: "", enable: true, disable: false, test: false, name: true, saveName: false, code: false });
+});
+
+test("a subscribed device sees the name the server has for it and can change it", async () => {
+  const subscription = createBrowserSubscription();
+  const answers = [[200, { ok: true, name: "Tablet" }]];
+  const app = await openPage({ page: page(), subscription, permission: "granted", respond: () => answers.shift() });
+  assert.deepEqual(app.view(), { status: texts.enabled, hint: "", enable: false, disable: true, test: true, name: true, saveName: false, code: false });
+  assert.equal(app.element("name").value, "Tablet");
+
+  // Saving is offered while the field says something else than the server has.
+  await app.element("name").type("Küche");
+  assert.equal(app.view().saveName, true);
+  await app.element("name").type("  Tablet ");
+  assert.equal(app.view().saveName, false);
+  await app.element("name").type(" Küche ");
+
+  answers.push([200, { ok: true, name: "Küche" }]);
+  await app.element("save-name").click();
+  assert.deepEqual(app.state.requests.at(-1), {
+    path: "rename",
+    body: { endpoint: subscription.endpoint, name: " Küche " },
+    headers: { "Content-Type": "application/json" },
+  });
+  // The field shows the name as the server keeps it.
+  assert.equal(app.element("name").value, "Küche");
+  assert.deepEqual(app.view(), { status: texts.enabled, hint: texts.nameSaved, enable: false, disable: true, test: true, name: true, saveName: false, code: false });
+  assert.equal(app.element("save-name").disabled, false);
+
+  // The return key of the keyboard saves as well, but only a changed name.
+  await app.element("name").press("Enter");
+  assert.equal(app.state.requests.length, 2);
+  await app.element("name").type("Flur");
+  await app.element("name").press("a");
+  assert.equal(app.state.requests.length, 2);
+  answers.push([200, { ok: true, name: "Flur" }]);
+  await app.element("name").press("Enter");
+  assert.equal(app.state.requests.length, 3);
+  assert.equal(app.state.requests[2].body.name, "Flur");
+  assert.equal(app.view().hint, texts.nameSaved);
+
+  // An empty field takes the name away.
+  await app.element("name").type("   ");
+  assert.equal(app.view().saveName, true);
+  answers.push([200, { ok: true }]);
+  await app.element("save-name").click();
+  assert.equal(app.state.requests[3].body.name, "   ");
+  assert.equal(app.element("name").value, "");
+  assert.equal(app.view().saveName, false);
+});
+
+test("the name of a new registration comes back the way the server stored it", async () => {
+  const app = await openPage({ page: page(), respond: () => [201, { ok: true, name: "Tablet" }] });
+  await app.element("name").type("  Tablet  ");
+  // Not subscribed yet: the name goes along with the registration, there is nothing to save.
+  assert.equal(app.view().saveName, false);
+  await app.element("enable").click();
+  assert.equal(app.element("name").value, "Tablet");
+  assert.deepEqual(app.view(), { status: texts.enabled, hint: "", enable: false, disable: true, test: true, name: true, saveName: false, code: false });
+
+  // A device the server already knew keeps its name when the field was left empty.
+  const known = await openPage({ page: page(), respond: () => [200, { ok: true, name: "Old name" }] });
+  await known.element("enable").click();
+  assert.equal(known.state.requests[0].body.name, "");
+  assert.equal(known.element("name").value, "Old name");
+  assert.equal(known.view().saveName, false);
+
+  // After disabling, the field keeps the name for the next registration.
+  const answers = [[200, { ok: true, name: "Tablet" }], [200, { ok: true }], [201, { ok: true, name: "Tablet" }]];
+  const again = await openPage({ page: page(), subscription: createBrowserSubscription(), permission: "granted", respond: () => answers.shift() });
+  await again.element("disable").click();
+  assert.deepEqual(again.view(), { status: texts.disabled, hint: "", enable: true, disable: false, test: false, name: true, saveName: false, code: false });
+  assert.equal(again.element("name").value, "Tablet");
+  await again.element("enable").click();
+  assert.equal(again.state.requests.at(-1).body.name, "Tablet");
+  assert.equal(again.view().saveName, false);
+});
+
+test("the test button asks the server for a notification to this device", async () => {
+  const subscription = createBrowserSubscription();
+  const answers = [refresh(), [200, { ok: true }]];
+  const app = await openPage({ page: page(), subscription, permission: "granted", respond: () => answers.shift() });
+  await app.element("test").click();
+  assert.deepEqual(app.state.requests.at(-1), {
+    path: "test",
+    body: { endpoint: subscription.endpoint },
+    headers: { "Content-Type": "application/json" },
+  });
+  assert.deepEqual(app.view(), { status: texts.enabled, hint: texts.testSent, enable: false, disable: true, test: true, name: true, saveName: false, code: false });
+
+  // What the push service or the server refused is said, and the device stays subscribed.
+  answers.push([502, { error: "push service answered HTTP 403" }]);
+  await app.element("test").click();
+  assert.equal(app.view().hint, `${texts.failed} push service answered HTTP 403`);
+  answers.push([429, { error: "too many requests, try again later", reason: "too-many-requests" }]);
+  await app.element("test").click();
+  assert.equal(app.view().hint, texts.reasons["too-many-requests"]);
+  assert.equal(app.view().status, texts.enabled);
+  assert.equal(app.view().test, true);
+  assert.equal(app.state.subscription, subscription);
+
+  // A failed request, as without a network, leaves everything as it is.
+  const offline = await openPage({ page: page(), subscription: createBrowserSubscription(), permission: "granted", respond: (path) => {
+    if (path === "test") {
+      throw new TypeError("Failed to fetch");
+    }
+    return refresh();
+  } });
+  await offline.element("test").click();
+  assert.equal(offline.view().hint, `${texts.failed} Failed to fetch`);
+  assert.equal(offline.view().test, true);
+  assert.equal(offline.element("test").disabled, false);
+});
+
+test("a button does nothing while its own request runs", async () => {
+  let tests = 0;
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const app = await openPage({
+    page: page(),
+    subscription: createBrowserSubscription(),
+    permission: "granted",
+    respond: async (path) => {
+      tests += path === "test" ? 1 : 0;
+      if (path === "test" && tests === 2) {
+        await held;
+      }
+      return refresh();
+    },
+  });
+  // An earlier test left its confirmation on the page.
+  await app.element("test").click();
+  assert.equal(app.view().hint, texts.testSent);
+
+  const first = app.element("test").click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(app.element("test").disabled, true);
+  // While the new request runs, the page does not claim anything about it yet.
+  assert.equal(app.view().hint, "");
+  // A second tap in the meantime sends nothing.
+  await app.element("test").click();
+  assert.equal(app.state.requests.filter(({ path }) => path === "test").length, 2);
+  release();
+  await first;
+  assert.equal(app.element("test").disabled, false);
+  assert.equal(app.view().hint, texts.testSent);
+});
+
+test("a subscription that the push service gave up is given up in the browser too", async () => {
+  const subscription = createBrowserSubscription();
+  const answers = [[200, { ok: true, name: "Tablet" }], [410, { error: "subscription has expired", reason: "expired" }]];
+  const app = await openPage({ page: page({ codeRequired: true }), subscription, permission: "granted", respond: () => answers.shift() });
+  await app.element("test").click();
+  // Otherwise the browser would hand the dead subscription out again.
+  assert.deepEqual(app.state.unsubscribed, [subscription.endpoint]);
+  assert.deepEqual(app.view(), { status: texts.disabled, hint: texts.reasons.expired, enable: true, disable: false, test: false, name: true, saveName: false, code: true });
+
+  // "Enable" makes a new subscription. The server removed the entry, so the device counts as new.
+  app.element("code").value = CODE;
+  answers.push([201, { ok: true, name: "Tablet" }]);
+  await app.element("enable").click();
+  const { body } = app.state.requests.at(-1);
+  assert.notEqual(body.subscription.endpoint, subscription.endpoint);
+  assert.equal(body.code, CODE);
+  assert.equal(body.name, "Tablet");
+  assert.equal(app.view().status, texts.enabled);
+});
+
+test("a device the server no longer knows is brought back before a test or a new name", async () => {
+  const notRegistered = () => [404, { error: "device is not registered", reason: "not-registered" }];
+
+  // Without a registration code the page registers the device like on a visit and tries again.
+  const subscription = createBrowserSubscription();
+  let answers = [refresh(), notRegistered(), accept(), [200, { ok: true }]];
+  const app = await openPage({ page: page(), subscription, permission: "granted", respond: () => answers.shift() });
+  await app.element("test").click();
+  assert.deepEqual(app.state.requests.map(({ path }) => path), ["subscribe", "test", "subscribe", "test"]);
+  assert.deepEqual(Object.keys(app.state.requests[2].body), ["subscription", "appUrl"]);
+  assert.deepEqual(app.view(), { status: texts.enabled, hint: texts.testSent, enable: false, disable: true, test: true, name: true, saveName: false, code: false });
+
+  // A new name survives that: the entry the server made in between has none.
+  answers = [[200, { ok: true, name: "Tablet" }], notRegistered(), accept(), [200, { ok: true, name: "Küche" }]];
+  const renamed = await openPage({ page: page(), subscription: createBrowserSubscription(), permission: "granted", respond: () => answers.shift() });
+  await renamed.element("name").type("Küche");
+  await renamed.element("save-name").click();
+  assert.deepEqual(renamed.state.requests.map(({ path }) => path), ["subscribe", "rename", "subscribe", "rename"]);
+  assert.equal(renamed.state.requests[3].body.name, "Küche");
+  assert.equal(renamed.element("name").value, "Küche");
+  assert.equal(renamed.view().hint, texts.nameSaved);
+
+  // With a registration code the device has to register anew, and the page says so.
+  answers = [refresh(), notRegistered(), codeRequired()];
+  const coded = await openPage({ page: page({ codeRequired: true }), subscription: createBrowserSubscription(), permission: "granted", respond: () => answers.shift() });
+  await coded.element("test").click();
+  assert.deepEqual(coded.state.requests.map(({ path }) => path), ["subscribe", "test", "subscribe"]);
+  assert.deepEqual(coded.view(), { status: texts.disabled, hint: texts.reasons["code-required"], enable: true, disable: false, test: false, name: true, saveName: false, code: true });
+
+  // A server that still does not know the device after that is not asked a third time.
+  answers = [refresh(), notRegistered(), refresh(), notRegistered()];
+  const lost = await openPage({ page: page(), subscription: createBrowserSubscription(), permission: "granted", respond: () => answers.shift() });
+  await lost.element("test").click();
+  assert.equal(lost.state.requests.length, 4);
+  assert.equal(lost.view().hint, texts.reasons["not-registered"]);
+  assert.equal(lost.element("test").disabled, false);
+});
+
+test("a blocked device learns of it from a test or a new name as well", async () => {
+  for (const control of ["test", "save-name"]) {
+    const answers = [[200, { ok: true, name: "Tablet" }], blocked()];
+    const app = await openPage({ page: page(), subscription: createBrowserSubscription(), permission: "granted", respond: () => answers.shift() });
+    await app.element("name").type("Other");
+    await app.element(control).click();
+    assert.deepEqual(app.view(), { status: texts.blocked, hint: "", ...NOTHING_OFFERED }, control);
+  }
+});
+
+test("a browser that lost its subscription shows the device as not subscribed", async () => {
+  const answers = [refresh()];
+  const app = await openPage({ page: page(), subscription: createBrowserSubscription(), permission: "granted", respond: () => answers.shift() });
+  // As after the permission was taken away in the settings while the page was open.
+  app.state.subscription = null;
+  await app.element("test").click();
+  assert.equal(app.state.requests.length, 1);
+  assert.deepEqual(app.view(), { status: texts.disabled, hint: "", enable: true, disable: false, test: false, name: true, saveName: false, code: false });
 });

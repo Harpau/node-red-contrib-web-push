@@ -4,6 +4,8 @@ const {
   APP_JS,
   ICON_SVG,
   PNG_ICONS,
+  TEXTS,
+  pickLanguage,
   renderIndexHtml,
   renderManifest,
   renderServiceWorker,
@@ -16,9 +18,20 @@ const {
   readJsonBody,
   removeRoutes,
 } = require("../lib/http-routes");
-const { DEFAULT_MAX_NEW_PER_HOUR, MIN_CODE_LENGTH, RegistrationGuard } = require("../lib/registration-guard");
+const {
+  DEFAULT_MAX_NEW_PER_HOUR,
+  MIN_CODE_LENGTH,
+  KeyedRateWindow,
+  RegistrationGuard,
+} = require("../lib/registration-guard");
 const { describeStoreError } = require("../lib/subscription-store");
-const { SubscriptionError, endpointHost, normalizeSubscription } = require("../lib/subscriptions");
+const { SubscriptionError, cleanDeviceName, endpointHost, normalizeSubscription } = require("../lib/subscriptions");
+
+// What one device may ask of the page within five minutes. A test is a
+// request to a push service, and a new name is a write of the store file.
+const DEVICE_WINDOW_MS = 5 * 60 * 1000;
+const TESTS_PER_DEVICE = 5;
+const RENAMES_PER_DEVICE = 10;
 
 const STATUS = Object.freeze({
   codeLocked: Object.freeze({ fill: "yellow", shape: "ring", text: "registration paused: wrong codes" }),
@@ -60,6 +73,11 @@ function eventPayload(entry) {
   return { name: entry.name, endpointHost: endpointHost(entry.endpoint), id: entry.id };
 }
 
+/** The answer to a device about its own entry: the name the store has for it. */
+function deviceAnswer(entry) {
+  return typeof entry.name === "string" && entry.name !== "" ? { ok: true, name: entry.name } : { ok: true };
+}
+
 function sendJsonError(res, statusCode, message, { reason, retryAfterSeconds } = {}) {
   if (retryAfterSeconds) {
     res.set({ "Retry-After": String(retryAfterSeconds) });
@@ -84,14 +102,19 @@ function refuseForeignPost(req, res) {
   return false;
 }
 
-module.exports = function registerWebPushSubscribeNode(RED) {
+module.exports = function registerWebPushSubscribeNode(RED, dependencies = {}) {
+  // Milliseconds, for the limits that count requests over time.
+  const clock = dependencies.now || (() => Date.now());
+
   function WebPushSubscribeNode(config) {
     RED.nodes.createNode(this, config);
     const node = this;
 
     node.name = config.name;
     node.title = typeof config.title === "string" && config.title.trim() ? config.title.trim() : "Node-RED";
-    node.language = config.language === "de" ? "de" : "en";
+    // "auto" follows the browser of each device. Nodes saved before that
+    // choice existed name a language, and anything else means English.
+    node.language = config.language === "auto" || config.language === "de" ? config.language : "en";
     node.mountPath = normalizeMountPath(config.path || "/web-push");
     node.maxNewPerHour = parseMaxNewPerHour(config.maxNewPerHour);
     node.pushConfig = RED.nodes.getNode(config.config);
@@ -130,7 +153,9 @@ module.exports = function registerWebPushSubscribeNode(RED) {
     const { publicKey } = node.pushConfig.getVapidDetails();
     const store = node.pushConfig.store;
     const base = node.mountPath;
-    const guard = new RegistrationGuard({ code: registrationCode, maxNewPerHour: node.maxNewPerHour });
+    const guard = new RegistrationGuard({ code: registrationCode, maxNewPerHour: node.maxNewPerHour, now: clock });
+    const tests = new KeyedRateWindow({ limit: TESTS_PER_DEVICE, windowMs: DEVICE_WINDOW_MS, now: clock });
+    const renames = new KeyedRateWindow({ limit: RENAMES_PER_DEVICE, windowMs: DEVICE_WINDOW_MS, now: clock });
     let lockTimer;
     let rateWarningQuietUntil = 0;
     let reportedStoreError;
@@ -176,20 +201,55 @@ module.exports = function registerWebPushSubscribeNode(RED) {
         clearTimeout(lockTimer);
         lockTimer = setTimeout(updateCountStatus, lockMs + 1000);
         lockTimer.unref?.();
-      } else if (refused.reason === "rate-limited" && Date.now() >= rateWarningQuietUntil) {
-        rateWarningQuietUntil = Date.now() + refused.retryAfterSeconds * 1000;
+      } else if (refused.reason === "rate-limited" && clock() >= rateWarningQuietUntil) {
+        rateWarningQuietUntil = clock() + refused.retryAfterSeconds * 1000;
         node.warn(`limit of ${node.maxNewPerHour} new subscriptions per hour reached: further devices have to wait`);
       }
     };
 
-    const indexHtml = renderIndexHtml({
-      title: node.title,
-      language: node.language,
-      publicKey,
-      codeRequired: guard.codeRequired,
-    });
+    // The page in every language it has; a request gets one of them.
+    const pages = Object.fromEntries(Object.keys(TEXTS).map((language) => [
+      language,
+      renderIndexHtml({ title: node.title, language, publicKey, codeRequired: guard.codeRequired }),
+    ]));
+    const languageOf = (req) => (node.language === "auto" ? pickLanguage(req.headers?.["accept-language"]) : node.language);
     const serviceWorker = renderServiceWorker({ publicKey });
     const manifest = renderManifest({ title: node.title });
+
+    /**
+     * The entry of the device that a request names by its endpoint, or
+     * undefined. Only the device and its push service know that address, so
+     * it also shows that the request comes from the device.
+     */
+    const entryOf = async (body) => {
+      const endpoint = body?.endpoint;
+      if (typeof endpoint !== "string" || endpoint === "") {
+        throw Object.assign(new Error("endpoint is missing"), { statusCode: 400 });
+      }
+      // The store keeps an endpoint the way the URL parser writes it.
+      let stored = endpoint;
+      try {
+        stored = new URL(endpoint).href;
+      } catch {
+        // No address at all: the store has no such entry.
+      }
+      return (await store.get(stored)) ?? (stored === endpoint ? undefined : store.get(endpoint));
+    };
+
+    /** Answers a request that came too soon after the ones before it. Returns true when it did. */
+    const refuseTooMany = (res, window, key) => {
+      const waitMs = window.retryAfterMs(key);
+      if (waitMs <= 0) {
+        return false;
+      }
+      sendJsonError(res, 429, "too many requests, try again later", {
+        reason: "too-many-requests",
+        retryAfterSeconds: Math.ceil(waitMs / 1000),
+      });
+      return true;
+    };
+    const sendNotRegistered = (res) => sendJsonError(res, 404, "device is not registered", { reason: "not-registered" });
+    const sendBlocked = (res) => sendJsonError(res, 403, "device is blocked", { reason: "blocked" });
 
     const handlers = {
       index(req, res) {
@@ -202,9 +262,15 @@ module.exports = function registerWebPushSubscribeNode(RED) {
         }
         // Images may also be data URLs: the home screen icon for iOS is part
         // of the page, and without "data:" the policy would refuse it.
-        sendFile(res, "text/html; charset=utf-8", indexHtml, {
+        const headers = {
           "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; frame-ancestors 'none'",
-        });
+        };
+        if (node.language === "auto") {
+          // For caches between the device and this server: the answer
+          // depends on the language the browser asks for.
+          headers.Vary = "Accept-Language";
+        }
+        sendFile(res, "text/html; charset=utf-8", pages[languageOf(req)], headers);
       },
       app(req, res) {
         sendFile(res, "text/javascript; charset=utf-8", APP_JS);
@@ -256,10 +322,11 @@ module.exports = function registerWebPushSubscribeNode(RED) {
             // The entry was still brought up to date, so that the block
             // follows a renewed subscription. The device learns that
             // nothing will arrive, and no flow hears of the visit.
-            sendJsonError(res, 403, "device is blocked", { reason: "blocked" });
+            sendBlocked(res);
             return;
           }
-          res.status(result === "added" ? 201 : 200).json({ ok: true });
+          // The name lets the page show how the device is listed here.
+          res.status(result === "added" ? 201 : 200).json(deviceAnswer(stored));
           const event = {
             topic: result === "added" ? "subscribed" : "updated",
             payload: eventPayload(stored),
@@ -317,6 +384,108 @@ module.exports = function registerWebPushSubscribeNode(RED) {
           }
         }
       },
+      // The page of a subscribed device changes the name it is listed under.
+      async rename(req, res) {
+        if (refuseForeignPost(req, res)) {
+          return;
+        }
+        try {
+          const body = await readJsonBody(req);
+          if (typeof body?.name !== "string") {
+            sendJsonError(res, 400, "name must be a string");
+            return;
+          }
+          const entry = await entryOf(body);
+          if (!entry) {
+            sendNotRegistered(res);
+            return;
+          }
+          // A blocked device keeps the name it had when it was blocked.
+          if (entry.blocked === true) {
+            sendBlocked(res);
+            return;
+          }
+          // An empty name takes the name away.
+          const name = cleanDeviceName(body.name);
+          if (name === entry.name) {
+            res.json(deviceAnswer(entry));
+            return;
+          }
+          if (refuseTooMany(res, renames, entry.id)) {
+            return;
+          }
+          renames.record(entry.id);
+          const renamed = await store.rename(entry.id, name);
+          if (!renamed) {
+            sendNotRegistered(res);
+            return;
+          }
+          res.json(deviceAnswer(renamed));
+          node.send({
+            topic: "updated",
+            payload: eventPayload(renamed),
+            subscription: storedSubscription(renamed),
+          });
+        } catch (error) {
+          if (error.statusCode) {
+            sendJsonError(res, error.statusCode, error.message);
+          } else {
+            reportStoreError(error);
+            sendJsonError(res, 500, "name could not be stored");
+          }
+        }
+      },
+      // The page of a subscribed device asks for a notification to itself,
+      // to show that the way to this device works.
+      async test(req, res) {
+        if (refuseForeignPost(req, res)) {
+          return;
+        }
+        try {
+          const entry = await entryOf(await readJsonBody(req));
+          if (!entry) {
+            sendNotRegistered(res);
+            return;
+          }
+          if (entry.blocked === true) {
+            sendBlocked(res);
+            return;
+          }
+          if (refuseTooMany(res, tests, entry.id)) {
+            return;
+          }
+          tests.record(entry.id);
+          // The notification belongs to the page: its title, its language.
+          const outcome = await node.pushConfig.sendTestNotification(entry.id, {
+            title: node.title,
+            text: TEXTS[languageOf(req)].testBody,
+          });
+          if (!outcome) {
+            sendNotRegistered(res);
+          } else if (outcome.ok) {
+            res.json({ ok: true });
+          } else if (outcome.removed) {
+            // The push service has given the subscription up, and the config
+            // node removed the entry. Flows hear of that like of any device
+            // that is gone.
+            sendJsonError(res, 410, "subscription has expired", { reason: "expired" });
+            node.send({
+              topic: "unsubscribed",
+              payload: eventPayload(entry),
+              subscription: storedSubscription(entry),
+            });
+          } else {
+            sendJsonError(res, 502, outcome.error || "test notification failed");
+          }
+        } catch (error) {
+          if (error.statusCode) {
+            sendJsonError(res, error.statusCode, error.message);
+          } else {
+            reportStoreError(error);
+            sendJsonError(res, 500, "test notification failed");
+          }
+        }
+      },
     };
 
     // Routes added straight to RED.httpNode bypass httpNodeMiddleware, so it
@@ -336,6 +505,8 @@ module.exports = function registerWebPushSubscribeNode(RED) {
     }
     http.post(`${base}/subscribe`, ...middleware, handlers.subscribe);
     http.post(`${base}/unsubscribe`, ...middleware, handlers.unsubscribe);
+    http.post(`${base}/rename`, ...middleware, handlers.rename);
+    http.post(`${base}/test`, ...middleware, handlers.test);
 
     updateCountStatus();
     // The status follows the store: this node changes it, and so do the

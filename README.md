@@ -71,9 +71,13 @@ Restart Node-RED after installation so the new nodes appear in the palette.
    keys**.
 3. Open the `web push subscribe` node and click **Generate** next to
    **Reg. code**, unless only trusted devices can reach Node-RED. Note the
-   code and deploy.
-4. Open `https://<your-node-red>/web-push/` on each device, enter the
-   registration code and tap **Enable notifications**.
+   code. Enter the address under which devices reach Node-RED as **Address**,
+   such as `https://nodered.example.com`; an editor that runs over HTTPS
+   knows it already. The row **Page** then shows the address of the page as a
+   link and as a QR code. Deploy.
+4. Open that address on each device, or scan the QR code with its camera.
+   Enter the registration code and tap **Enable notifications**. **Send test
+   notification** on the page shows at once whether notifications arrive.
 5. Click the inject node *Washing machine done*. Every subscribed device
    shows the notification.
 6. Open the `web push config` node again. Its **Devices** list shows who
@@ -100,17 +104,27 @@ editor shows these instead:
 | Endpoints | Endpunkte |
 | Devices | Geräte |
 | Rename, Send test, Block, Unblock, Remove | Umbenennen, Test senden, Sperren, Entsperren, Entfernen |
-| Path, App title, Language | Pfad, App-Titel, Sprache |
+| Path, Address, Page, App title, Language | Pfad, Adresse, Seite, App-Titel, Sprache |
+| Automatic (language of the browser) | Automatisch (Sprache des Browsers) |
 | Reg. code, Generate | Code, Erzeugen |
 | New per hour | Neue pro Stunde |
 | Send to, All devices, Devices by name | Senden an, Alle Geräte, Geräte per Name |
 | Title, Click URL, Icon URL | Titel, Klick-URL, Icon-URL |
 | Action | Aktion |
+| List the devices, Set by msg.action | Geräte auflisten, Durch msg.action festgelegt |
+| Remove the devices in msg.devices | Geräte aus msg.devices entfernen |
+| Block the devices in msg.devices | Geräte aus msg.devices sperren |
+| Unblock the devices in msg.devices | Geräte aus msg.devices entsperren |
 
 Subject, Tag, TTL, Urgency and Topic keep their names, and so do the nodes.
 Status texts, `msg.webPush`, error texts and log lines are English in every
-language, so that a flow can rely on them. The subscription page has a setting
-of its own: **Language** in the subscribe node.
+language, so that a flow can rely on them. So is the test notification of the
+device list.
+
+The subscription page has a setting of its own: **Language** in the subscribe
+node. By default each device gets the language that its browser asks for,
+German or English, and the test notification that a device starts on the page
+comes in that language.
 
 ## Nodes
 
@@ -170,7 +184,7 @@ it, oldest first. For each device it shows:
 
 | Button | Effect |
 | --- | --- |
-| **Rename** | Gives the device another name, or none. The name stays when the device opens the page again. |
+| **Rename** | Gives the device another name, or none. The name stays when the device opens the page again. The page shows it to the device, which can change it there as well. |
 | **Send test** | Sends a test notification to this device only and shows the answer of its push service. If the push service reports the subscription as gone, the device is removed. |
 | **Block** / **Unblock** | Nothing is sent to a blocked device. It stays in the list, and it cannot lift the block by opening the page or by unsubscribing. The page tells it that it is blocked. |
 | **Remove** | Deletes the device. When it opens the page again, it is asked for the registration code, or it subscribes again at once if no code is set. |
@@ -218,12 +232,21 @@ Serves a small web app on the Node-RED HTTP node server below the configured
 **Path** (default `/web-push`). Its address is the address of Node-RED,
 followed by `httpNodeRoot` from `settings.js`, the path and a `/`:
 `https://nodered.example.com/web-push/`, or
-`https://nodered.example.com/api/web-push/` with `httpNodeRoot: "/api"`. The
-dialog of the node shows the part after the host. A path consists of letters,
-digits, `-` and `_`, in one or more parts separated by `/`. Choose it before
-devices subscribe: a device that subscribed under another path keeps its
-subscription, but its home screen app and the taps on its notifications lead
-to the old address.
+`https://nodered.example.com/api/web-push/` with `httpNodeRoot: "/api"`. A
+path consists of letters, digits, `-` and `_`, in one or more parts separated
+by `/`. Choose it before devices subscribe: a device that subscribed under
+another path keeps its subscription, but its home screen app and the taps on
+its notifications lead to the old address.
+
+The row **Page** of the dialog shows the address of the page as a link and as
+a QR code for the camera of a phone or tablet. For that the dialog has to know
+the address of Node-RED: enter it as **Address**, beginning with `https://`
+and including a path that a proxy puts in front of Node-RED, such as
+`https://example.com/nodered`. An editor that was itself loaded over HTTPS
+uses its own address while the field is empty. Without either, the row shows
+the address with a placeholder for the host. **Address** changes nothing about
+where the page is served, and the QR code holds the address and nothing else:
+a registration code still has to reach the people by other means.
 
 The routes below the path:
 
@@ -237,15 +260,33 @@ The routes below the path:
 | `GET <path>/icon-192.png`, `icon-512.png`, `icon-maskable-512.png` | App icons for home screens, named in the manifest |
 | `POST <path>/subscribe` | Stores a subscription |
 | `POST <path>/unsubscribe` | Removes a subscription |
+| `POST <path>/rename` | Changes the name of the device that asks |
+| `POST <path>/test` | Sends a test notification to the device that asks |
 
 **App title** sets the page title and the name that a device suggests when the
 page is added to the home screen. The name can still be changed there. Home
 screens shorten long names: up to about 12 characters are usually shown in
-full. **Language** sets the page texts (English or German). A device name
-entered on the page is stored with the subscription and shown in the device
-list and in the send results. It stays when the device opens the page again or
-when its browser renews the subscription, and it can be changed in the device
-list of the config node.
+full.
+
+**Language** sets the page texts. *Automatic (language of the browser)*, the
+default for new nodes, gives each device the language its browser asks for:
+German where the browser prefers German to English, English for every other
+browser. The two other choices set one language for all devices. A node from a
+flow of an older version keeps the language it had.
+
+The page says what it is for and follows the light or dark colour scheme of
+the device. A device name entered there is stored with the subscription and
+shown in the device list and in the send results. It stays when the device
+opens the page again or when its browser renews the subscription. A subscribed
+device sees the name under which it is listed, also one that the device list
+of the config node gave it, and can change it on the page.
+
+**Send test notification** on the page of a subscribed device sends a
+notification to that device alone, so that it shows at once whether
+notifications arrive. Its title is the **App title**, its text the word for a
+test in the language of the page and the time of day, and it is dropped if the
+device cannot be reached within five minutes. One device may ask for five
+tests and ten new names within five minutes; after that the page asks to wait.
 
 The app has its own icon, a white bell with a golden dot on Node-RED red, for
 the home screen and the browser tab. The icon for the iOS home screen is part
@@ -261,24 +302,32 @@ it is set, a new device has to enter it on the page before it can subscribe.
 10, `0` for no limit). Both are described in
 [Securing the subscription page](#securing-the-subscription-page).
 
-`POST <path>/subscribe` and `POST <path>/unsubscribe` take a JSON body and
-answer with JSON. Refusals carry an `error` text and, where the page shows its
-own message, a `reason`:
+The four `POST` routes take a JSON body and answer with JSON. `rename` and
+`test` name the device by the `endpoint` of its subscription, which only the
+device itself and its push service know. `subscribe` and `rename` answer with
+`{ "ok": true, "name": "..." }`, the name under which the device is listed;
+`name` is left out for a device without one. Refusals carry an `error` text
+and, where the page shows its own message, a `reason`:
 
 | Status | Meaning |
 | --- | --- |
-| `201`, `200` | Subscription stored, or refreshed for a known device |
-| `400` | Invalid subscription or invalid JSON |
+| `201`, `200` | Subscription stored, or refreshed for a known device; name stored; test accepted by the push service |
+| `400` | Invalid subscription, invalid JSON, or no `endpoint` |
 | `403` | Registration code missing (`code-required`) or wrong (`code-invalid`), the device is blocked (`blocked`), or a request from another website |
+| `404` | `rename`, `test`: the server does not know the device (`not-registered`). The page then registers it again the way a visit does. |
+| `410` | `test`: the push service has given the subscription up (`expired`). The device was removed and can subscribe again. |
 | `413` | Body larger than 8 KB |
 | `415` | Content type is not `application/json` |
-| `429` | Too many wrong codes (`code-locked`) or too many new devices (`rate-limited`); `Retry-After` says how long to wait |
+| `429` | Too many wrong codes (`code-locked`), too many new devices (`rate-limited`), or more tests or new names of one device than allowed (`too-many-requests`); `Retry-After` says how long to wait |
+| `502` | `test`: the push service did not accept the notification; `error` says why |
 | `507` | **Max. subscriptions** reached |
 
 Output messages:
 
 - `msg.topic`: `subscribed` (new device), `updated` (a known device opened the
-  page or renewed its subscription) or `unsubscribed`
+  page, renewed its subscription or changed its name) or `unsubscribed` (a
+  device switched its notifications off, or a test from the page found that
+  the push service has given its subscription up)
 - `msg.payload`: `{ name, endpointHost, id }`. The `id` names the device to
   the `web push send` and `web push devices` nodes. It stays the same when the
   device renews its subscription.
@@ -364,6 +413,23 @@ Blocked devices get nothing and do not appear in the results.
 
 The encoded notification may be at most 3072 bytes.
 
+**Title**, **Click URL** and **Icon URL** of the node apply where the payload
+sets no `title`, `url` or `icon`. Each of the three fields holds a text, or
+the name of a place that is read for every message. The menu at the left of
+the field chooses the kind:
+
+| Kind | Example | What the node uses |
+| --- | --- | --- |
+| Text | `Washing machine` | The text itself |
+| `msg.` | `heading` | `msg.heading` of the incoming message |
+| `flow.`, `global.` | `dashboardUrl` | The value `dashboardUrl` of the flow or the global context |
+| `$` (environment variable) | `PUSH_ICON` | The variable `PUSH_ICON` of the flow, the group, the subflow or the system |
+
+A place that holds nothing counts as an empty field: the notification has no
+icon, a tap opens the subscription page, and without a title nothing is sent
+(`notification title is missing`). Addresses have to be absolute, wherever
+they come from. A node from a flow of an older version holds texts, as before.
+
 Not every device shows everything. Chrome, Edge and Firefox show title, text
 and `icon`; Chrome and Edge show `image` as well. iPhone, iPad and Safari on
 the Mac show title and text with the icon of the app: they ignore `icon` and
@@ -442,9 +508,9 @@ node and the `web push devices` node show that.
 Gives flows the devices of a config node: it lists them, or removes, blocks
 and unblocks them. It has one input and one output.
 
-**Action**: *List the devices*, *Remove*, *Block* or *Unblock the devices in
-msg.devices*, or *Set by msg.action* with `list`, `remove`, `block` or
-`unblock` in `msg.action`.
+**Action**: *List the devices*, *Remove the devices in msg.devices*, *Block the
+devices in msg.devices*, *Unblock the devices in msg.devices*, or *Set by
+msg.action* with `list`, `remove`, `block` or `unblock` in `msg.action`.
 
 For every action but `list`, `msg.devices` names the devices in the same way
 as for the send node: names or ids in a string, separated by commas, an array
@@ -533,10 +599,17 @@ from the internet.
   limit how many devices can be added, with or without a code. If you set
   **Max. subscriptions** to the number of your devices, registration is closed
   as soon as they are all subscribed.
-- The two `POST` routes only accept `application/json` that the page itself
+- The `POST` routes only accept `application/json` that the page itself
   sent. Requests that another website makes a visitor's browser send, such as
   HTML forms, are refused. Without this, a website could subscribe a foreign
   device through the browser of somebody inside your network.
+- A device can only rename and test itself. Both requests name the device by
+  the endpoint of its subscription, which only the device and its push
+  service know, and one device gets five tests and ten new names within five
+  minutes. A blocked device gets neither.
+- The link and the QR code in the dialog of the subscribe node hold the
+  address of the page and nothing else. The registration code is never part
+  of them and has to be passed on separately.
 - `httpNodeAuth` and `httpNodeMiddleware` from `settings.js` apply to all
   routes of the app. So does a login in front of Node-RED, such as a reverse
   proxy with authentication or Cloudflare Access; the page asks the browser to
@@ -579,7 +652,7 @@ plain HTTP when a reverse proxy or a tunnel in front of it provides HTTPS.
 - **Keep the path.** Serve the page under the path that the subscribe node
   has. The page stores its own address with each subscription, as the address
   that a tap on a notification opens.
-- **Pass the host name on.** The two `POST` routes only accept requests from
+- **Pass the host name on.** The `POST` routes only accept requests from
   the page itself. Current browsers say so in a header of their own
   (`Sec-Fetch-Site`). For older ones the package compares the `Origin` header
   with `Host`, `X-Forwarded-Host` and `Forwarded`, so one of these has to
@@ -669,8 +742,10 @@ Devices stay subscribed as long as three things stay together:
 
 ## Troubleshooting
 
-Start with the device list in the `web push config` node. **Send test** sends
-to one device and shows what its push service answered. The list also shows
+Start with a test. A subscribed device can test itself with **Send test
+notification** on its subscription page. In the device list of the
+`web push config` node, **Send test** sends to one device and shows what its
+push service answered. The list also shows
 when a notification for a device was last accepted and why the last ones
 failed. The send node reports the same in `msg.webPush.results`, and its
 second output carries the reason when nothing was sent.
@@ -720,6 +795,13 @@ An accepted notification is not yet a shown one. Check on the device:
 | *That did not work: cross-site request rejected* | A proxy does not pass the host name on, see [Behind a reverse proxy or a tunnel](#behind-a-reverse-proxy-or-a-tunnel). |
 | *This device has been blocked …* | The device is blocked in the device list. |
 
+A subscribed device can meet two more messages on the page:
+
+| What the device shows | Cause |
+| --- | --- |
+| *The push service no longer knows the registration of this device. …* | A test from the page was answered with `404` or `410`: the subscription no longer exists at the push service. The device was removed from the list. **Enable notifications** subscribes it again. |
+| *Too many requests in a short time.* | The device asked for more than five tests or ten new names within five minutes. |
+
 ### iPhone and iPad
 
 - Notifications need iOS or iPadOS 16.4 or later and the page as an app on
@@ -749,6 +831,9 @@ An accepted notification is not yet a shown one. Check on the device:
   endpoint URL (which identifies a device).
 - The device list of the editor and the `web push devices` node never contain
   keys or endpoints. Device names are shown as text, never as HTML.
+- The QR code of the subscribe dialog is drawn in the editor by a file of
+  this package. No address is sent to a service for it, and it never holds
+  the registration code.
 - Push messages are encrypted end to end (`aes128gcm`).
 
 ## Limits

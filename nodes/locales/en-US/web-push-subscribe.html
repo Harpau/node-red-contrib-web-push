@@ -15,18 +15,29 @@
       path <code>/web-push</code> and no <code>httpNodeRoot</code> that is for example
       <code>https://example.com/web-push/</code>, and an <code>httpNodeRoot</code> of
       <code>/api</code> moves the page to <code>/api/web-push/</code> there. The dialog shows
-      the part after the address. A path consists of letters, digits, <code>-</code> and
+      the address in its row <b>Page</b>. A path consists of letters, digits, <code>-</code> and
       <code>_</code>, in one or more parts separated by <code>/</code>, and every subscribe node
       needs its own. Choose it before devices subscribe: a device that subscribed under another
       path keeps its subscription, but its home screen app and the taps on its notifications
       lead to the old address.</dd>
+    <dt class="optional">Address <span class="property-type">string</span></dt>
+    <dd>The address under which devices reach Node-RED, such as
+      <code>https://nodered.example.com</code>: what stands before <code>httpNodeRoot</code> and
+      the path, beginning with <code>https://</code>. Only the dialog uses it. With it, the row
+      <b>Page</b> shows the address of the page as a link and as a QR code, which a phone or
+      tablet scans with its camera. With an empty field the dialog takes the address of the
+      editor, if the editor itself was loaded over HTTPS. The QR code holds the address of the
+      page and nothing else, so a registration code still has to be passed on by other means.</dd>
     <dt>App title <span class="property-type">string</span></dt>
     <dd>Title of the page. Devices suggest it as the name when the page is added to the home
       screen, where it can still be changed. Home screens shorten long names: up to about 12
       characters are usually shown in full. A home screen app keeps the name it was added
       with.</dd>
     <dt>Language <span class="property-type">string</span></dt>
-    <dd>Language of the texts on the page, English or German, for all devices alike.</dd>
+    <dd>Language of the texts on the page. <i>Automatic</i> gives every device the language that
+      its browser asks for: German where the browser prefers German to English, English for every
+      other browser. The two other choices set one language for all devices. The test
+      notification of the page speaks the language of the page.</dd>
     <dt class="optional">Reg. code <span class="property-type">string</span></dt>
     <dd>Registration code, at least 8 characters. When set, a new device has to enter it on the page
       before it can subscribe. Devices that are already subscribed keep working, also after the code
@@ -41,8 +52,10 @@
   <h3>Outputs</h3>
   <dl class="message-properties">
     <dt>topic <span class="property-type">string</span></dt>
-    <dd><code>subscribed</code> (new device), <code>updated</code> (a known device opened the page
-      or renewed its subscription) or <code>unsubscribed</code>.</dd>
+    <dd><code>subscribed</code> (new device), <code>updated</code> (a known device opened the
+      page, renewed its subscription or changed its name) or <code>unsubscribed</code> (a device
+      switched its notifications off, or a test from the page found that the push service has
+      given its subscription up).</dd>
     <dt>payload <span class="property-type">object</span></dt>
     <dd><code>name</code> (device name, if it has one), <code>endpointHost</code> and <code>id</code>,
       which names the device to the <i>web push send</i> and <i>web push devices</i> nodes.</dd>
@@ -65,6 +78,12 @@
     Node-RED serves no HTTP nodes, and not this page either.</p>
   <p><b>iPhone and iPad</b> (iOS 16.4 or later): open the page in Safari, add it with
     <i>Share → Add to Home Screen</i> and enable notifications from the home screen app.</p>
+  <p><b>The page.</b> It says what it is for and follows the light or dark colour scheme of the
+    device. A subscribed device sees the name under which it is listed and can change it there; a
+    name given in the device list shows up on the page as well. A button sends a test notification
+    to that device alone, with the app title as its title and with the time of day, so that it
+    shows at once whether notifications arrive. One device may ask for five tests and ten new
+    names within five minutes; after that the page asks to wait.</p>
   <p><b>Status.</b> Green: how many devices are subscribed and how many are blocked, for example
     <code>3 subscribed, 1 blocked</code>. <code>code required</code> at the end says that new
     devices need the registration code.<br>

@@ -49,6 +49,13 @@
   <p><b>Tag or Topic?</b> Topic works before delivery, at the push service: of several waiting
     messages only the last one arrives. Tag works after delivery, on the device: a notification
     takes the place of an older one on the screen. Both can be used together.</p>
+  <p><b>A text, or where to read it.</b> <b>Title</b>, <b>Click URL</b> and <b>Icon URL</b>
+    each hold a text, or the name of a place that is read for every message. The menu at the left
+    of the field chooses the kind: a text, a property of <code>msg</code>, a value of the flow or
+    global context, or an environment variable. With <code>msg.</code> and <code>heading</code>,
+    for example, the title is <code>msg.heading</code>. A place that holds nothing counts as an
+    empty field: no icon, a tap that opens the subscription page, and without a title nothing is
+    sent. What <code>msg.payload</code> sets itself comes first, as with a text.</p>
 
   <h3>Inputs</h3>
   <dl class="message-properties">
@@ -143,9 +150,10 @@
     number, it is ignored.</p>
   <p><b>Blocked devices</b> get nothing and do not appear in the results. If every device that
     would get the message is blocked, the message goes to the second output.</p>
-  <p><b>Names are no protection.</b> A device chooses its own name on the subscription page, and
-    the device list of the config node can change it. Sending by name is a convenience: whoever
-    may subscribe can give a device any name. A device id cannot be chosen by a device.</p>
+  <p><b>Names are no protection.</b> A device chooses its own name on the subscription page and
+    can change it there at any time, and the device list of the config node can change it too.
+    Sending by name is a convenience: whoever may subscribe can give a device any name. A device
+    id cannot be chosen by a device.</p>
   <p><b>Status.</b> <code>ready</code> after a deploy, then the result of the last message with
     its day and time, written like in the Node-RED log: <code>sent 2 at 20 Dec 14:32:05</code>.
     Green: every device was served. Yellow: some failed, as in <code>sent 1, failed 1</code>.

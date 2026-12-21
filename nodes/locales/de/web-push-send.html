@@ -53,6 +53,14 @@
     wartenden Nachrichten kommt nur die letzte an. Tag wirkt nach der Zustellung, auf dem Gerät:
     Eine Benachrichtigung nimmt auf dem Bildschirm den Platz einer älteren ein. Beides lässt sich
     zusammen verwenden.</p>
+  <p><b>Ein Text, oder wo er zu lesen ist.</b> <b>Titel</b>, <b>Klick-URL</b> und
+    <b>Icon-URL</b> enthalten jeweils einen Text oder den Namen einer Stelle, die für jede
+    Nachricht gelesen wird. Das Menü links im Feld wählt die Art: ein Text, eine Eigenschaft von
+    <code>msg</code>, ein Wert des Flow- oder des globalen Kontexts oder eine Umgebungsvariable.
+    Mit <code>msg.</code> und <code>heading</code> ist der Titel zum Beispiel
+    <code>msg.heading</code>. Eine Stelle, die nichts enthält, zählt wie ein leeres Feld: kein
+    Icon, ein Antippen öffnet die Anmeldeseite, und ohne Titel wird nichts gesendet. Was
+    <code>msg.payload</code> selbst setzt, geht wie bei einem Text vor.</p>
 
   <h3>Eingangsdaten</h3>
   <dl class="message-properties">
@@ -154,10 +162,10 @@
     Angabe ohne Wirkung.</p>
   <p><b>Gesperrte Geräte</b> erhalten nichts und erscheinen nicht in den Ergebnissen. Ist jedes
     Gerät gesperrt, das die Nachricht erhalten würde, geht sie an den zweiten Ausgang.</p>
-  <p><b>Namen sind kein Schutz.</b> Ein Gerät wählt seinen Namen auf der Anmeldeseite selbst, und
-    die Geräteliste des Konfigurations-Nodes kann ihn ändern. Das Senden per Name dient der
-    Bequemlichkeit: Wer sich anmelden darf, kann einem Gerät jeden Namen geben. Eine Geräte-ID
-    kann ein Gerät nicht wählen.</p>
+  <p><b>Namen sind kein Schutz.</b> Ein Gerät wählt seinen Namen auf der Anmeldeseite selbst und
+    kann ihn dort jederzeit ändern, und auch die Geräteliste des Konfigurations-Nodes kann ihn
+    ändern. Das Senden per Name dient der Bequemlichkeit: Wer sich anmelden darf, kann einem
+    Gerät jeden Namen geben. Eine Geräte-ID kann ein Gerät nicht wählen.</p>
   <p><b>Status.</b> <code>ready</code> nach einer Übernahme (deploy), danach das Ergebnis der
     letzten Nachricht mit Tag und Uhrzeit, geschrieben wie im Node-RED-Log:
     <code>sent 2 at 20 Dec 14:32:05</code>. Grün: Jedes Gerät wurde bedient. Gelb: Ein Teil ist

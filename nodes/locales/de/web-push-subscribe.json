@@ -3,20 +3,31 @@
     "label": {
       "config": "Config",
       "path": "Pfad",
+      "publicUrl": "Adresse",
+      "page": "Seite",
+      "qr": "QR-Code der Adresse der Seite",
       "title": "App-Titel",
       "language": "Sprache",
       "code": "Code",
       "generate": "Erzeugen",
       "maxNewPerHour": "Neue pro Stunde"
     },
+    "language": {
+      "auto": "Automatisch (Sprache des Browsers)"
+    },
     "placeholder": {
       "code": "keiner"
     },
     "hint": {
-      "path": "Geräte öffnen die Seite über HTTPS unter:",
+      "path": "Pfad der Seite unterhalb der Adresse von Node-RED.",
+      "publicUrl": "Adresse, unter der Geräte Node-RED über HTTPS erreichen. Sie dient nur dem Link und dem QR-Code darunter. Leer: die Adresse dieses Editors.",
+      "publicUrlInvalid": "Die Adresse muss mit https:// beginnen und darf weder Benutzernamen noch Abfrage oder Fragment enthalten.",
       "host": "Adresse von Node-RED",
+      "page": "Geräte öffnen diese Adresse.",
+      "pageUnknown": "Geräte öffnen die Seite über HTTPS unter dieser Adresse. Mit der Adresse von Node-RED im Feld darüber wird daraus ein Link mit QR-Code.",
+      "qr": "Oder sie scannen diesen QR-Code mit der Kamera.",
       "title": "Titel der Seite und der Name, den ein Gerät für den Home-Bildschirm vorschlägt.",
-      "language": "Sprache der Texte auf der Seite.",
+      "language": "Sprache der Texte auf der Seite. Automatisch: Deutsch für einen Browser, der Deutsch verlangt, Englisch für jeden anderen.",
       "code": "Neue Geräte müssen diesen Code auf der Seite eingeben. Schon angemeldete Geräte funktionieren weiter, auch nach einer Änderung des Codes.",
       "codeOpen": "Ohne Anmeldecode kann sich jeder anmelden, der die Seite öffnen kann, und erhält dann jede Benachrichtigung, die an alle Geräte geht.",
       "codeShort": "Der Anmeldecode braucht mindestens 8 Zeichen.",

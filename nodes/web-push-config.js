@@ -100,11 +100,13 @@ module.exports = function registerWebPushConfigNode(RED, dependencies = {}) {
     this.subscriptionOptions = () => ({ allowAnyEndpoint: this.allowAnyEndpoint });
 
     /**
-     * Sends a fixed test notification to one device of the store. Resolves
-     * with what the push service said, or with null for an unknown device.
-     * Rejects with an error carrying `statusCode` when nothing can be sent.
+     * Sends a test notification to one device of the store: a fixed one, or
+     * with the `title` and `text` of the subscription page that asks for it.
+     * Resolves with what the push service said, or with null for an unknown
+     * device. Rejects with an error carrying `statusCode` when nothing can
+     * be sent.
      */
-    this.sendTestNotification = async (deviceId) => {
+    this.sendTestNotification = async (deviceId, content) => {
       const entry = await this.store.getById(deviceId);
       if (!entry) {
         return null;
@@ -116,7 +118,7 @@ module.exports = function registerWebPushConfigNode(RED, dependencies = {}) {
         throw httpError(409, "device is blocked");
       }
 
-      const { notification, sendOptions } = buildTestNotification(now());
+      const { notification, sendOptions } = buildTestNotification(now(), content);
       const outcome = await deliver({
         subscription: entry,
         notification,

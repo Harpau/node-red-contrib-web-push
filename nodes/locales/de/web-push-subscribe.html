@@ -15,19 +15,31 @@
       dem Pfad <code>/web-push</code> und ohne <code>httpNodeRoot</code> ist das zum Beispiel
       <code>https://example.com/web-push/</code>, und ein <code>httpNodeRoot</code> von
       <code>/api</code> verschiebt die Seite dort nach <code>/api/web-push/</code>. Der Dialog
-      zeigt den Teil nach der Adresse. Ein Pfad besteht aus Buchstaben, Ziffern, <code>-</code>
-      und <code>_</code>, in einem oder mehreren Teilen, die ein <code>/</code> trennt, und jeder
-      Subscribe-Node braucht einen eigenen. Den Pfad festlegen, bevor sich Geräte anmelden: Ein
-      Gerät, das sich unter einem anderen Pfad angemeldet hat, behält seine Anmeldung, aber seine
-      App auf dem Home-Bildschirm und das Antippen seiner Benachrichtigungen führen zur alten
-      Adresse.</dd>
+      zeigt die Adresse in der Zeile <b>Seite</b>. Ein Pfad besteht aus Buchstaben, Ziffern,
+      <code>-</code> und <code>_</code>, in einem oder mehreren Teilen, die ein <code>/</code>
+      trennt, und jeder Subscribe-Node braucht einen eigenen. Den Pfad festlegen, bevor sich
+      Geräte anmelden: Ein Gerät, das sich unter einem anderen Pfad angemeldet hat, behält seine
+      Anmeldung, aber seine App auf dem Home-Bildschirm und das Antippen seiner
+      Benachrichtigungen führen zur alten Adresse.</dd>
+    <dt class="optional">Adresse <span class="property-type">string</span></dt>
+    <dd>Die Adresse, unter der Geräte Node-RED erreichen, zum Beispiel
+      <code>https://nodered.example.com</code>: das, was vor <code>httpNodeRoot</code> und dem
+      Pfad steht, beginnend mit <code>https://</code>. Nur der Dialog verwendet sie. Mit ihr
+      zeigt die Zeile <b>Seite</b> die Adresse der Seite als Link und als QR-Code, den ein
+      Telefon oder Tablet mit der Kamera scannt. Bei leerem Feld nimmt der Dialog die Adresse
+      des Editors, falls der Editor selbst über HTTPS geladen wurde. Der QR-Code enthält die
+      Adresse der Seite und sonst nichts; ein Anmeldecode muss also weiterhin auf anderem Weg
+      weitergegeben werden.</dd>
     <dt>App-Titel <span class="property-type">string</span></dt>
     <dd>Titel der Seite. Geräte schlagen ihn als Namen vor, wenn die Seite zum Home-Bildschirm
       hinzugefügt wird; dort lässt er sich noch ändern. Home-Bildschirme kürzen lange Namen: Bis
       zu etwa 12 Zeichen erscheinen meist vollständig. Eine App auf dem Home-Bildschirm behält
       den Namen, mit dem sie hinzugefügt wurde.</dd>
     <dt>Sprache <span class="property-type">string</span></dt>
-    <dd>Sprache der Texte auf der Seite, Englisch oder Deutsch, für alle Geräte gleich.</dd>
+    <dd>Sprache der Texte auf der Seite. <i>Automatisch</i> gibt jedem Gerät die Sprache, die
+      sein Browser verlangt: Deutsch, wo der Browser Deutsch dem Englischen vorzieht, Englisch
+      für jeden anderen Browser. Die beiden anderen Einträge legen eine Sprache für alle Geräte
+      fest. Die Testnachricht der Seite spricht die Sprache der Seite.</dd>
     <dt class="optional">Code <span class="property-type">string</span></dt>
     <dd>Anmeldecode, mindestens 8 Zeichen. Ist er gesetzt, muss ein neues Gerät ihn auf der Seite
       eingeben, bevor es sich anmelden kann. Schon angemeldete Geräte funktionieren weiter, auch
@@ -44,7 +56,10 @@
   <dl class="message-properties">
     <dt>topic <span class="property-type">string</span></dt>
     <dd><code>subscribed</code> (neues Gerät), <code>updated</code> (ein bekanntes Gerät hat die
-      Seite geöffnet oder seine Anmeldung erneuert) oder <code>unsubscribed</code>.</dd>
+      Seite geöffnet, seine Anmeldung erneuert oder seinen Namen geändert) oder
+      <code>unsubscribed</code> (ein Gerät hat seine Benachrichtigungen abgeschaltet, oder ein
+      Test von der Seite aus hat ergeben, dass der Push-Dienst seine Anmeldung aufgegeben
+      hat).</dd>
     <dt>payload <span class="property-type">object</span></dt>
     <dd><code>name</code> (Gerätename, falls vorhanden), <code>endpointHost</code> und
       <code>id</code>, die das Gerät den Nodes <i>web push send</i> und <i>web push devices</i>
@@ -69,6 +84,13 @@
   <p><b>iPhone und iPad</b> (ab iOS 16.4): die Seite in Safari öffnen, mit
     <i>Teilen → Zum Home-Bildschirm</i> hinzufügen und die Benachrichtigungen in der App vom
     Home-Bildschirm aus einschalten.</p>
+  <p><b>Die Seite.</b> Sie sagt, wozu sie dient, und folgt dem hellen oder dunklen Farbschema
+    des Geräts. Ein angemeldetes Gerät sieht den Namen, unter dem es geführt wird, und kann ihn
+    dort ändern; ein Name aus der Geräteliste erscheint ebenfalls auf der Seite. Ein Knopf
+    sendet eine Testnachricht nur an dieses Gerät, mit dem App-Titel als Titel und mit der
+    Uhrzeit, damit sofort sichtbar ist, ob Benachrichtigungen ankommen. Ein Gerät darf
+    innerhalb von fünf Minuten fünf Tests und zehn neue Namen verlangen; danach bittet die
+    Seite zu warten.</p>
   <p><b>Status.</b> Grün: wie viele Geräte angemeldet und wie viele gesperrt sind, zum Beispiel
     <code>3 subscribed, 1 blocked</code>. <code>code required</code> am Ende sagt, dass neue
     Geräte den Anmeldecode brauchen.<br>

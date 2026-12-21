@@ -11,8 +11,11 @@ const { createSubscription } = require("./fixtures");
 
 function createElement(hidden, gesture) {
   const listeners = new Map();
+  // What a handler started without waiting for it, such as a click from the keyboard.
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
   return {
     hidden,
+    disabled: false,
     textContent: "",
     value: "",
     focused: false,
@@ -30,6 +33,16 @@ function createElement(hidden, gesture) {
       } finally {
         gesture.active = false;
       }
+    },
+    /** Puts a text into the field the way typing does, with its input event. */
+    async type(text) {
+      this.value = text;
+      await listeners.get("input")?.({ type: "input" });
+    },
+    /** Presses a key in the field. */
+    async press(key) {
+      await listeners.get("keydown")?.({ type: "keydown", key });
+      await settle();
     },
   };
 }
@@ -176,7 +189,9 @@ async function openPage({
       hint: element("hint").textContent,
       enable: !element("enable").hidden,
       disable: !element("disable").hidden,
+      test: !element("test").hidden,
       name: !element("name-label").hidden,
+      saveName: !element("save-name").hidden,
       code: !element("code-label").hidden,
     }),
   };

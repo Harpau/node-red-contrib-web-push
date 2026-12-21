@@ -22,7 +22,7 @@
     },
     "hint": {
       "devices": "Names or ids of devices, separated by commas. <code>msg.devices</code> takes the place of this field.",
-      "title": "Used when <code>msg.payload</code> sets no <code>title</code>.",
+      "title": "Used when <code>msg.payload</code> sets no <code>title</code>. Like the two fields below, this is a text, or the name of a property of <code>msg</code>, a context value or an environment variable that is read for each message.",
       "url": "Opened by a tap on the notification, unless <code>msg.payload.url</code> names another address. Empty: the subscription page.",
       "icon": "Address of a picture for the notification. iPhone, iPad and Safari show the icon of the app instead.",
       "tag": "A new notification replaces the one on the device that has the same tag. iPhone, iPad and Safari ignore it.",

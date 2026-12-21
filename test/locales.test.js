@@ -40,6 +40,13 @@ const SAME_IN_EVERY_LANGUAGE = [
 // being cut off: Node-RED does not wrap code terms and property names.
 const MAX_CODE_LENGTH = 32;
 const MAX_PROPERTY_NAME_LENGTH = 24;
+// What a choice shows of its options at the width Node-RED gives it (220
+// pixels). A longer option is cut off once it is chosen.
+const MAX_OPTION_LENGTH = 24;
+// What a dialog shows beside a label at the width Node-RED opens it with
+// (500 pixels, about 350 of them beside the label). Node-RED opens a dialog
+// as wide as its longest line, so a longer text needs a place that wraps it.
+const MAX_FREE_TEXT_LENGTH = 40;
 
 const read = (...parts) => fs.readFileSync(path.join(...parts), "utf8");
 const nodeHtml = (set) => read(nodesDir, `${set.file}.html`);
@@ -98,6 +105,39 @@ function usedKeys(set) {
     note(match[1], "text");
   }
   return keys;
+}
+
+/**
+ * The elements of the dialog of a node, in the order of its template. Each
+ * has its tag, its attributes as written, and the elements around it,
+ * outermost first.
+ */
+function templateElements(set) {
+  const WITHOUT_END_TAG = ["input", "br", "hr", "img"];
+  const template = /<script type="text\/html" data-template-name="[^"]+">([\s\S]*?)<\/script>/.exec(nodeHtml(set))[1];
+  const open = [];
+  const elements = [];
+  for (const [, end, tag, attributes] of template.matchAll(/<(\/?)([a-z0-9]+)\b([^>]*)>/g)) {
+    if (end) {
+      assert.equal(open.pop()?.tag, tag, `${set.file}.html: </${tag}> closes another element`);
+      continue;
+    }
+    const element = { tag, attributes, around: [...open] };
+    elements.push(element);
+    if (!WITHOUT_END_TAG.includes(tag)) {
+      open.push(element);
+    }
+  }
+  assert.deepEqual(open.map((element) => element.tag), [], `${set.file}.html: elements without an end tag`);
+  return elements;
+}
+
+/** The declarations of a rule in the style sheet of a node file, or null. */
+function styleRule(set, selector) {
+  const html = nodeHtml(set);
+  const sheet = html.slice(html.indexOf("<style>"), html.indexOf("</style>"));
+  const start = sheet.indexOf(`\n  ${selector} {`);
+  return start === -1 ? null : sheet.slice(start + selector.length + 5, sheet.indexOf("}", start)).trim();
 }
 
 test("every node has a catalog and a help file in every language", () => {
@@ -266,7 +306,7 @@ test("the help names the fields of a dialog by their labels", () => {
   // The labels of the fields that the help explains under "Properties".
   const PROPERTIES = {
     "web-push-config": ["label.subject", "label.publicKey", "label.privateKey", "label.maxSubscriptions", "label.endpoints"],
-    "web-push-subscribe": ["label.path", "label.title", "label.language", "label.code", "label.maxNewPerHour"],
+    "web-push-subscribe": ["label.path", "label.publicUrl", "label.title", "label.language", "label.code", "label.maxNewPerHour"],
     "web-push-send": ["label.target", "label.devices", "label.title", "label.url", "label.icon", "label.tag", "label.ttl", "label.urgency", "label.topic"],
     "web-push-devices": ["label.action"],
   };
@@ -290,6 +330,81 @@ test("the hints below the fields look the same in all four dialogs", () => {
     return rule[0];
   });
   assert.equal(new Set(rules).size, 1);
+});
+
+test("a long text of a dialog stands where it wraps, so that Node-RED does not open the dialog wider than the window", () => {
+  // A hint and the long label of the check box take the width of the dialog
+  // and ask for none of their own ("contain"). A box of Node-RED ("form-tips")
+  // brings its own limit.
+  const wraps = (element) => /\bclass="[^"]*\b(web-push-hint|form-tips)\b/.test(element.attributes) || /\bstyle="[^"]*\bcontain: inline-size;/.test(element.attributes);
+  const long = [];
+  for (const set of NODE_SETS) {
+    assert.match(styleRule(set, ".web-push-hint"), /(^|; )contain: inline-size;$/, `${set.file}.html: a hint asks for the width of its text`);
+    const catalogs = LANGUAGES.map((language) => loadCatalog(language, set));
+    for (const element of templateElements(set)) {
+      const spec = /\bdata-i18n="([^"]*)"/.exec(element.attributes);
+      // The options of a choice have a test of their own.
+      if (!spec || element.tag === "option") {
+        continue;
+      }
+      for (const part of spec[1].split(";")) {
+        const [, attribute, key] = /^(?:\[([a-z-]+)\])?(.+)$/.exec(part.trim());
+        // A text of Node-RED, or one that is no line of the dialog: a placeholder, a tooltip.
+        if (key.includes(":") || (attribute !== undefined && attribute !== "html")) {
+          continue;
+        }
+        const longest = Math.max(...catalogs.map((texts) => String(texts.get(key)).replace(/<[^>]+>/g, "").length));
+        if (longest > MAX_FREE_TEXT_LENGTH) {
+          long.push(key);
+          assert.ok([...element.around, element].some(wraps), `${set.file}.html: ${key} (${longest} characters) makes the dialog wider`);
+        }
+      }
+    }
+  }
+  // Most hints are that long, and so is the label of the check box.
+  assert.ok(long.length >= 20, `only ${long.length} long texts`);
+  assert.ok(long.includes("web-push-config.label.allowAnyEndpoint"));
+});
+
+test("what a dialog fills in by itself does not make it wider either", () => {
+  const [config, subscribe] = NODE_SETS;
+  // The device list, with names that the devices chose.
+  assert.match(styleRule(config, ".web-push-config-devices"), /(^|; )contain: inline-size;$/);
+  assert.match(styleRule(config, ".web-push-config-device-name"), /(^|; )overflow-wrap: anywhere;$/);
+  // The address of the page, as a link or as a pattern.
+  const page = styleRule(subscribe, ".web-push-subscribe-page");
+  assert.match(page, /(^|; )contain: inline-size;$/);
+  assert.match(page, /(^|; )overflow-wrap: anywhere;/);
+  assert.equal(templateElements(subscribe).filter((element) => /\bclass="web-push-subscribe-page"/.test(element.attributes)).length, 2);
+  // The QR code: as large as it is drawn where there is room, smaller where
+  // there is not. A size in the style of the canvas would overrule that.
+  assert.match(styleRule(subscribe, "#web-push-subscribe-qr"), /(^|; )max-width: 100%; height: auto;$/);
+  assert.doesNotMatch(nodeHtml(subscribe), /canvas\.style\b/);
+});
+
+test("a choice with a long option is as wide as the text fields, so that the option is not cut off", () => {
+  const widened = [];
+  for (const set of NODE_SETS) {
+    for (const [, attributes, body] of nodeHtml(set).matchAll(/<select\b([^>]*)>([\s\S]*?)<\/select>/g)) {
+      const id = /\bid="([^"]+)"/.exec(attributes)[1];
+      // An option carries its text, or the key of a text in every language.
+      const texts = [...body.matchAll(/<option\b([^>]*)>([^<]*)<\/option>/g)].flatMap(([, optionAttributes, text]) => {
+        const key = /data-i18n="([^"]+)"/.exec(optionAttributes);
+        return key ? LANGUAGES.map((language) => loadCatalog(language, set).get(key[1])) : [text];
+      });
+      assert.ok(texts.length > 0, `${set.file}.html: #${id} has no options`);
+      for (const text of texts) {
+        assert.ok(typeof text === "string" && text.trim() !== "", `${set.file}.html: an option of #${id} has no text`);
+      }
+      const longest = Math.max(...texts.map((text) => text.length));
+      if (longest > MAX_OPTION_LENGTH) {
+        widened.push(id);
+        assert.match(attributes, /\bstyle="width: 70%;"/, `${set.file}.html: #${id} cuts off an option of ${longest} characters`);
+      }
+    }
+  }
+  // The language of the page and the action of the devices node.
+  assert.deepEqual(widened, ["node-input-language", "node-input-action"]);
 });
 
 test("the server texts that the device list translates are the ones the server sends", () => {
@@ -328,4 +443,33 @@ test("README lists the German labels as the German editor shows them", () => {
     });
   }
   assert.ok(checked >= 20, "labels in the table");
+});
+
+test("README lists every label it names that the German editor shows under another name", () => {
+  const readme = read(rootDir, "README.md");
+  const start = readme.indexOf("\n## Languages\n");
+  const end = readme.indexOf("\n## Nodes\n");
+  const listed = new Set([...readme.slice(start, end).matchAll(/^\| ([^|]+) \| ([^|]+) \|$/gm)].slice(2).flatMap((match) => match[1].split(", ")));
+
+  // The German texts of every label, button and choice, by the English text.
+  const german = new Map();
+  for (const set of NODE_SETS) {
+    const translated = loadCatalog("de", set);
+    for (const [key, text] of loadCatalog("en-US", set)) {
+      german.set(text, [...(german.get(text) || []), translated.get(key)]);
+    }
+  }
+
+  // The README sets the labels of fields and buttons in bold and the choices
+  // of a field in italics. A line break inside such a name is only layout.
+  const text = `${readme.slice(0, start)}\n${readme.slice(end)}`.replace(/\s+/g, " ");
+  const named = new Set([...text.matchAll(/\*\*([^*]+)\*\*|(?<![*\w])\*(?![* ])([^*]+?)(?<! )\*(?![*\w])/g)].map((match) => match[1] || match[2]));
+  let checked = 0;
+  for (const name of named) {
+    if ((german.get(name) || []).some((translation) => translation !== name)) {
+      assert.ok(listed.has(name), `"${name}" has another name in the German editor and is missing in the table`);
+      checked += 1;
+    }
+  }
+  assert.ok(checked >= 30, `${checked} names of the README are labels of the editor`);
 });

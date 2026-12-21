@@ -1,5 +1,10 @@
 <script type="text/javascript">
 (function() {
+  // Title, click URL and icon are texts of the node, or the name of where
+  // the runtime reads them for each message.
+  const SOURCED_FIELDS = ["title", "url", "icon"];
+  const SOURCE_TYPES = ["str", "msg", "flow", "global", "env"];
+
   RED.nodes.registerType("web-push send", {
     category: "network",
     color: "#E2D96E",
@@ -8,9 +13,12 @@
       config: { value: "", type: "web-push config", required: true },
       target: { value: "all" },
       devices: { value: "" },
-      title: { value: "Node-RED" },
-      url: { value: "" },
-      icon: { value: "" },
+      title: { value: "Node-RED", validate: RED.validators.typedInput("titleType") },
+      titleType: { value: "str" },
+      url: { value: "", validate: RED.validators.typedInput("urlType") },
+      urlType: { value: "str" },
+      icon: { value: "", validate: RED.validators.typedInput("iconType") },
+      iconType: { value: "str" },
       tag: { value: "" },
       ttl: { value: 86400, validate: RED.validators.number(true) },
       urgency: { value: "normal" },
@@ -34,6 +42,23 @@
       };
       target.on("change", showDevices);
       showDevices();
+
+      SOURCED_FIELDS.forEach(function(field) {
+        const input = $("#node-input-" + field);
+        // An example address helps with a text, but not behind "msg." or "flow.".
+        const example = input.attr("placeholder") || "";
+        // The width in the template makes the field as wide as the others.
+        input.typedInput({
+          default: "str",
+          types: SOURCE_TYPES,
+          typeField: "#node-input-" + field + "Type"
+        });
+        const showExample = function() {
+          input.attr("placeholder", input.typedInput("type") === "str" ? example : "");
+        };
+        input.on("change", showExample);
+        showExample();
+      });
     }
   });
 })();
@@ -63,17 +88,20 @@
   </div>
   <div class="form-row">
     <label for="node-input-title"><i class="fa fa-header"></i> <span data-i18n="web-push-send.label.title"></span></label>
-    <input type="text" id="node-input-title">
+    <input type="text" id="node-input-title" style="width: 70%;">
+    <input type="hidden" id="node-input-titleType">
     <div class="web-push-hint" data-i18n="[html]web-push-send.hint.title"></div>
   </div>
   <div class="form-row">
     <label for="node-input-url"><i class="fa fa-link"></i> <span data-i18n="web-push-send.label.url"></span></label>
-    <input type="text" id="node-input-url" placeholder="https://nodered.example.com/ui/">
+    <input type="text" id="node-input-url" style="width: 70%;" placeholder="https://nodered.example.com/ui/">
+    <input type="hidden" id="node-input-urlType">
     <div class="web-push-hint" data-i18n="[html]web-push-send.hint.url"></div>
   </div>
   <div class="form-row">
     <label for="node-input-icon"><i class="fa fa-picture-o"></i> <span data-i18n="web-push-send.label.icon"></span></label>
-    <input type="text" id="node-input-icon" placeholder="https://nodered.example.com/icon.png">
+    <input type="text" id="node-input-icon" style="width: 70%;" placeholder="https://nodered.example.com/icon.png">
+    <input type="hidden" id="node-input-iconType">
     <div class="web-push-hint" data-i18n="web-push-send.hint.icon"></div>
   </div>
   <div class="form-row">
@@ -104,7 +132,9 @@
 </script>
 
 <style>
-  /* A short explanation below a field, in line with the field. The same rule is in every node of this package. */
-  .web-push-hint { margin: 3px 0 0 104px; font-size: 12px; line-height: 1.45; color: var(--red-ui-primary-text-color, #555); }
+  /* A short explanation below a field, in line with the field. It takes the width that the dialog has
+     and asks for none of its own ("contain"): Node-RED opens a dialog as wide as its longest line, and a
+     dialog that is wider than the window is cut off. The same rule is in every node of this package. */
+  .web-push-hint { margin: 3px 0 0 104px; font-size: 12px; line-height: 1.45; color: var(--red-ui-primary-text-color, #555); contain: inline-size; }
   .web-push-hint code { font-size: inherit; }
 </style>
