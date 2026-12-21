@@ -53,6 +53,6 @@
     }
   },
   "devDependencies": {
-    "http_ece": "^1.2.2"
+    "http_ece": "^1.2.3"
   }
 }
