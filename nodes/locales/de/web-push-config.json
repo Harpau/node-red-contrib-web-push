@@ -6,8 +6,8 @@
       "privateKey": "Privater Schlüssel",
       "generate": "VAPID-Schlüssel erzeugen",
       "maxSubscriptions": "Max. Geräte",
-      "endpoints": "Endpunkte",
-      "allowAnyEndpoint": "Auch andere Push-Dienste als die bekannten der Browser zulassen",
+      "clickUrl": "Klick-URL",
+      "pushServices": "Push-Dienste",
       "devices": "Geräte"
     },
     "placeholder": {
@@ -17,8 +17,13 @@
       "subject": "Kontakt für die Push-Dienste: die eigene <code>mailto:</code>-Adresse oder eine eigene <code>https:</code>-Adresse.",
       "keys": "Die Schlüssel einmal erzeugen und dann übernehmen (deploy). Angemeldete Geräte sind an dieses Schlüsselpaar gebunden, deshalb beim Wiederherstellen oder Umziehen von Node-RED beibehalten.",
       "maxSubscriptions": "Sind so viele Geräte angemeldet, werden neue abgewiesen. Gesperrte Geräte zählen mit.",
-      "endpoints": "Nur einschalten, wenn ein eigener Push-Dienst betrieben wird. Sonst kann eine manipulierte Anmeldung Node-RED dazu bringen, Anfragen an beliebige Rechner zu senden, auch im eigenen Netz.",
+      "clickUrl": "Wird beim Antippen einer Benachrichtigung geöffnet, wenn der Send-Node keine Klick-URL nennt. Ein Pfad wie <code>/dashboard</code> genügt. Leer: die Anmeldeseite.",
+      "pushServices": "Nur für einen eigenen Push-Dienst: dessen Rechnername, mehrere durch Kommas getrennt. Die Push-Dienste der bekannten Browser sind immer erlaubt, alle anderen Rechner bleiben gesperrt.",
       "devices": "Was in dieser Liste geschieht, gilt sofort, ohne Übernahme (deploy), auch wenn dieser Dialog abgebrochen wird."
+    },
+    "invalid": {
+      "clickUrl": "Klick-URL: eine Adresse mit http:// oder https:// oder ein Pfad wie /dashboard",
+      "pushServices": "Push-Dienste: nur Rechnernamen wie push.example.com, durch Kommas getrennt"
     },
     "keys": {
       "generated": "Neues Schlüsselpaar erzeugt. Zum Speichern übernehmen (deploy). Ein Gerät, das sich mit einem anderen Schlüssel angemeldet hat, erhält nichts, bis es die Anmeldeseite wieder geöffnet hat.",

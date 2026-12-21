@@ -16,8 +16,11 @@
       <code>https://example.com/web-push/</code>, and an <code>httpNodeRoot</code> of
       <code>/api</code> moves the page to <code>/api/web-push/</code> there. The dialog shows
       the address in its row <b>Page</b>. A path consists of letters, digits, <code>-</code> and
-      <code>_</code>, in one or more parts separated by <code>/</code>, and every subscribe node
-      needs its own. Choose it before devices subscribe: a device that subscribed under another
+      <code>_</code>, in one or more parts separated by <code>/</code>. Every subscribe node
+      needs its own; the dialog says when another node uses the same path. The paths of the
+      Node-RED editor, such as <code>/flows</code> or <code>/settings</code>, are taken as long as
+      <code>httpAdminRoot</code> and <code>httpNodeRoot</code> are the same, as they are by
+      default. Choose the path before devices subscribe: a device that subscribed under another
       path keeps its subscription, but its home screen app and the taps on its notifications
       lead to the old address.</dd>
     <dt class="optional">Address <span class="property-type">string</span></dt>
@@ -97,12 +100,22 @@
     <code>404</code> until the setting is corrected and deployed. With
     <code>invalid config</code> the Node-RED log names what is wrong with the subject or the keys
     of the config node.<br>
+    Red, <code>path already in use</code>: another node or the Node-RED editor answers requests
+    for this path first, so devices cannot use the page. The Node-RED log names who it is. Choose
+    another path.<br>
     Red, <code>store error</code>: the file with the subscriptions could not be read or written.
     The Node-RED log names the cause, and the node works again without a deploy as soon as the
     cause is gone.</p>
   <p><b>Devices.</b> The device list in the config node shows who subscribed and lets you rename,
     test, block and remove devices. A blocked device is told so on the page, and no message is
     sent for its visits.</p>
+  <p><b>Unsubscribing</b> on the open page takes effect on the device at once, also when Node-RED
+    cannot be reached at that moment. The page then tells Node-RED when it is opened again. Until then the
+    device stays in the list; a notification that is sent to it in the meantime fails, and the
+    device is removed.</p>
+  <p><b>Refused browsers.</b> If the page says that the server does not accept the push service of
+    the browser, the Node-RED log names the host of that service, at most once per hour. If it is
+    a push service of your own, enter the host at <b>Push services</b> in the config node.</p>
   <p><b>New VAPID keys.</b> After new keys were deployed, a device subscribes again by itself when
     it next opens the page, and keeps its entry and name. If the browser wants a tap for that, the
     page says so.</p>

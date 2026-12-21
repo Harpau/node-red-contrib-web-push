@@ -1,0 +1,180 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const test = require("node:test");
+
+const { TEXTS } = require("../../lib/client-assets");
+const {
+  createCertificate,
+  deliverPushMessage,
+  eventually,
+  launchBrowser,
+  openPage,
+  pushStandIn,
+  reasonToSkip,
+  startPushService,
+} = require("../helpers/browser");
+const { APP_TITLE, findNodeRed, startNodeRed } = require("../helpers/node-red-instance");
+
+// The subscription page in a real Chromium, served by a real Node-RED. The
+// unit tests run its script and its service worker with stand-ins for the
+// whole browser. Here only the push service is one, and it runs on this
+// machine: the messages that Node-RED sends to it are the real ones.
+
+const CODE = "k7q2-m9xf-3rtp";
+const { en, de } = TEXTS;
+const skip = reasonToSkip();
+
+test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) => {
+  const certificate = createCertificate();
+  t.after(() => certificate.remove());
+  const pushService = await startPushService(certificate);
+  t.after(() => pushService.stop());
+  const instance = await startNodeRed({
+    redJs: findNodeRed(),
+    code: CODE,
+    language: "auto",
+    config: { clickUrl: "/dashboard", pushServices: pushService.host },
+    env: { NODE_EXTRA_CA_CERTS: certificate.certFile },
+  });
+  t.after(() => instance.stop());
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+  const origin = `http://127.0.0.1:${instance.port}`;
+
+  // A device that has never seen the page. Its browser can subscribe twice.
+  async function newDevice(options) {
+    const subscriptions = [pushService.subscribe(), pushService.subscribe()];
+    const { context, page, problems } = await openPage(browser, options);
+    await context.grantPermissions(["notifications"], { origin });
+    await context.addInitScript(pushStandIn, subscriptions.map(({ endpoint, keys }) => ({ endpoint, keys })));
+    return {
+      context,
+      page,
+      problems,
+      subscriptions,
+      async visit() {
+        await page.goto(`${origin}/push/`);
+        await page.waitForFunction(() => document.getElementById("status").textContent !== "");
+      },
+      /** What a person sees: the two lines that the page changes, and what it offers to fill in or press. */
+      view: () => page.evaluate(() => ({
+        status: document.getElementById("status").textContent,
+        hint: document.getElementById("hint").textContent,
+        offers: [...document.querySelectorAll("label, button")].filter((element) => element.checkVisibility()).map((element) => element.id),
+      })),
+      /** The text of the notifications with this title that the service worker shows. */
+      notifications: (title) => page.evaluate(async (wanted) => {
+        const registration = await navigator.serviceWorker.ready;
+        const shown = await registration.getNotifications();
+        return shown.filter((notification) => notification.title === wanted).map((notification) => notification.body);
+      }, title),
+    };
+  }
+
+  const tablet = await newDevice({ locale: "en-US" });
+
+  await t.test("a new device subscribes with the registration code", async () => {
+    await tablet.visit();
+    const fields = ["name-label", "code-label", "enable"];
+    assert.deepEqual(await tablet.view(), { status: en.disabled, hint: "", offers: fields });
+
+    await tablet.page.fill("#name", "Hall tablet");
+    await tablet.page.click("#enable");
+    await eventually(tablet.view, { status: en.disabled, hint: en.codeMissing, offers: fields });
+    await tablet.page.fill("#code", "not-the-code");
+    await tablet.page.click("#enable");
+    await eventually(tablet.view, { status: en.disabled, hint: en.reasons["code-invalid"], offers: fields });
+    assert.deepEqual(instance.stored(), []);
+
+    await tablet.page.fill("#code", CODE);
+    await tablet.page.click("#enable");
+    await eventually(tablet.view, { status: en.enabled, hint: "", offers: ["name-label", "test", "disable"] });
+    assert.deepEqual(
+      instance.stored().map(({ name, endpoint }) => ({ name, endpoint })),
+      [{ name: "Hall tablet", endpoint: tablet.subscriptions[0].endpoint }],
+    );
+  });
+
+  await t.test("on the next visit it is still subscribed, and can change its name", async () => {
+    await tablet.visit();
+    assert.deepEqual(await tablet.view(), { status: en.enabled, hint: "", offers: ["name-label", "test", "disable"] });
+    assert.equal(await tablet.page.inputValue("#name"), "Hall tablet");
+
+    await tablet.page.fill("#name", "Kitchen tablet");
+    await tablet.page.click("#save-name");
+    await eventually(tablet.view, { status: en.enabled, hint: en.nameSaved, offers: ["name-label", "test", "disable"] });
+    assert.deepEqual(instance.stored().map(({ name }) => name), ["Kitchen tablet"]);
+  });
+
+  await t.test("a test notification arrives, and the service worker shows it", async () => {
+    await tablet.page.click("#test");
+    await eventually(async () => (await tablet.view()).hint, en.testSent);
+    const [message] = tablet.subscriptions[0].received();
+    assert.equal(message.notification.title, APP_TITLE);
+    assert.match(message.notification.body, new RegExp(`^${en.testBody} \\(\\d{2}:\\d{2}:\\d{2}\\)$`));
+
+    await deliverPushMessage(tablet.page, message);
+    await eventually(() => tablet.notifications(APP_TITLE), [message.notification.body]);
+  });
+
+  await t.test("a notification of a flow opens the click URL of the config node, as an address on this server", async () => {
+    const answer = await instance.request({
+      method: "POST",
+      path: "/test-flow/send",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ devices: ["Kitchen tablet"] }),
+    });
+    assert.equal(answer.json().sent, 1);
+    const message = tablet.subscriptions[0].received().at(-1);
+    assert.equal(message.notification.navigate, `${origin}/dashboard`);
+
+    await deliverPushMessage(tablet.page, message);
+    await eventually(() => tablet.notifications("Node-RED"), ["Sent by the test flow"]);
+  });
+
+  await t.test("a device that unsubscribes while the server is away is removed on its next visit", async () => {
+    const away = (route) => route.abort("connectionrefused");
+    await tablet.page.route("**/push/unsubscribe", away);
+    await tablet.page.click("#disable");
+    const fields = ["name-label", "code-label", "enable"];
+    await eventually(tablet.view, { status: en.disabled, hint: en.notTold, offers: fields });
+    assert.equal(instance.stored().length, 1);
+
+    await tablet.page.unroute("**/push/unsubscribe", away);
+    await tablet.visit();
+    assert.deepEqual(await tablet.view(), { status: en.disabled, hint: "", offers: fields });
+    assert.deepEqual(instance.stored(), []);
+  });
+
+  await t.test("a German browser in dark colours gets a German page in dark colours", async () => {
+    const phone = await newDevice({ locale: "de-DE", colorScheme: "dark" });
+    await phone.visit();
+    assert.equal((await phone.view()).status, de.disabled);
+    const page = await phone.page.evaluate(() => {
+      const brightness = (colour) => colour.match(/\d+/g).slice(0, 3).reduce((sum, part) => sum + Number(part), 0);
+      const { backgroundColor, color } = getComputedStyle(document.body);
+      return { language: document.documentElement.lang, dark: brightness(backgroundColor) < 150, lightText: brightness(color) > 600 };
+    });
+    assert.deepEqual(page, { language: "de", dark: true, lightText: true });
+
+    // With the server at hand, unsubscribing needs no second visit.
+    await phone.page.fill("#code", CODE);
+    await phone.page.click("#enable");
+    await eventually(async () => (await phone.view()).status, de.enabled);
+    assert.equal(instance.stored().length, 1);
+    await phone.page.click("#disable");
+    await eventually(phone.view, { status: de.disabled, hint: "", offers: ["name-label", "code-label", "enable"] });
+    assert.deepEqual(instance.stored(), []);
+    assert.deepEqual(phone.problems, []);
+  });
+
+  await t.test("Chromium finds no mistake in the manifest, and the page breaks no rule of its security policy", async () => {
+    const session = await tablet.context.newCDPSession(tablet.page);
+    const manifest = await session.send("Page.getAppManifest");
+    assert.equal(manifest.url, `${origin}/push/manifest.webmanifest`);
+    assert.deepEqual(manifest.errors, []);
+    assert.equal(JSON.parse(manifest.data).name, APP_TITLE);
+    assert.deepEqual(tablet.problems, []);
+  });
+});

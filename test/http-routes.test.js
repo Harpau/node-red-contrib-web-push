@@ -6,12 +6,15 @@ const test = require("node:test");
 
 const {
   MAX_BODY_BYTES,
+  firstRoute,
+  isAnsweredByEditor,
   isCrossSiteRequest,
   isJsonRequest,
   nodeMiddleware,
   normalizeMountPath,
   readJsonBody,
 } = require("../lib/http-routes");
+const { createFakeRed } = require("./helpers/fake-red");
 
 /** A request stream that is fed by the test. */
 function createStream() {
@@ -163,4 +166,66 @@ test("collects the middleware of the httpNodeMiddleware setting", () => {
   assert.deepEqual(nodeMiddleware({ httpNodeMiddleware: { handler: first } }), []);
   assert.deepEqual(nodeMiddleware({}), []);
   assert.deepEqual(nodeMiddleware(undefined), []);
+});
+
+test("finds the route that an Express app asks first", () => {
+  const layer = (path, methods) => ({ match: (requested) => requested === path, route: { path, methods } });
+  const first = layer("/push/", { get: true });
+  const second = layer("/push/", { get: true });
+  const anyMethod = layer("/all", { _all: true });
+  // Middleware has no route: it may answer as well, but nobody can tell.
+  const stack = [{ match: () => true }, layer("/push/", { post: true }), first, second, anyMethod];
+
+  // Express 4 keeps its router in "_router", and asking for "router" throws.
+  const express4 = { _router: { stack }, get router() { throw new Error("'app.router' is deprecated!"); } };
+  const express5 = { router: Object.assign(() => {}, { stack }) };
+  for (const app of [express4, express5]) {
+    assert.equal(firstRoute(app, "get", "/push/"), first.route);
+    assert.equal(firstRoute(app, "post", "/all"), anyMethod.route);
+    assert.equal(firstRoute(app, "get", "/other"), undefined);
+  }
+
+  // An Express 4 app has no router before its first route; other servers show none at all.
+  const empty = { get router() { throw new Error("'app.router' is deprecated!"); } };
+  for (const app of [empty, {}, undefined]) {
+    assert.equal(firstRoute(app, "get", "/push/"), undefined);
+  }
+});
+
+test("knows the paths that the editor answers itself", () => {
+  const answered = (path, settings = {}, method = "get") => isAnsweredByEditor(createFakeRed({ settings }).RED, method, path);
+
+  for (const path of ["/flows", "/Flows", "/flows/", "/nodes", "/settings", "/settings/user", "/icons", "/theme", "/library/local/flows"]) {
+    assert.equal(answered(path), true, path);
+  }
+  // Only what a request for the page would really run into.
+  for (const path of ["/web-push", "/push", "/flow", "/flowsheet", "/settings/push", "/my/flows", "/library", "/webpush-admin"]) {
+    assert.equal(answered(path), false, path);
+  }
+  assert.equal(answered("/flows", {}, "post"), false);
+
+  // Without the editor its own files are gone, but not the admin API.
+  assert.equal(answered("/theme", { disableEditor: true }), false);
+  assert.equal(answered("/flows", { disableEditor: true }), true);
+
+  // With roots of their own the two only meet where one root lies below the other.
+  assert.equal(answered("/flows", { httpAdminRoot: false }), false);
+  assert.equal(answered("/false/flows", { httpAdminRoot: false }), false);
+  assert.equal(answered("/flows", { httpAdminRoot: "/admin" }), false);
+  assert.equal(answered("/admin/flows", { httpAdminRoot: "/admin" }), true);
+  assert.equal(answered("/Admin/flows", { httpAdminRoot: "/admin" }), true);
+  assert.equal(answered("/admin", { httpAdminRoot: "admin/" }), true);
+  assert.equal(answered("/admin/", { httpAdminRoot: "/admin" }), true);
+  assert.equal(answered("/administrator", { httpAdminRoot: "/admin" }), false);
+  assert.equal(answered("/flows", { httpNodeRoot: "/api" }), false);
+  assert.equal(answered("/flows", { httpAdminRoot: "/red", httpNodeRoot: "/red" }), true);
+  assert.equal(answered("/red/flows", { httpAdminRoot: "/api/red", httpNodeRoot: "/api" }), true);
+});
+
+test("a route that another node added to the editor counts as well", () => {
+  const { RED } = createFakeRed();
+  RED.httpAdmin.get("/tools/push", () => {});
+  assert.equal(isAnsweredByEditor(RED, "get", "/tools/push"), true);
+  assert.equal(isAnsweredByEditor(RED, "post", "/tools/push"), false);
+  assert.equal(isAnsweredByEditor(RED, "get", "/push"), false);
 });

@@ -18,8 +18,10 @@ const accept = () => [201, { ok: true }];
 const refresh = () => [200, { ok: true }];
 const blocked = () => [403, { error: "device is blocked", reason: "blocked" }];
 const codeRequired = () => [403, { error: "registration code required", reason: "code-required" }];
-// Where the page keeps the endpoint of a subscription it gave up.
+// Where the page keeps the endpoint of a subscription it gave up: one that a
+// new one takes the place of, and one the server has not been told of.
 const REPLACES_KEY = "web-push-replaces:/push/";
+const LEFT_KEY = "web-push-left:/push/";
 const NOTHING_OFFERED = { enable: false, disable: false, test: false, name: false, saveName: false, code: false };
 
 /** A subscription that the browser made with another server key than the page now has. */
@@ -41,6 +43,7 @@ test("the page script and the embedded configuration are well-formed", () => {
     "not-registered",
     "expired",
     "too-many-requests",
+    "unknown-push-service",
   ]);
   assert.deepEqual(Object.keys(TEXTS.en), Object.keys(TEXTS.de));
   assert.deepEqual(Object.keys(TEXTS.en.reasons), Object.keys(TEXTS.de.reasons));
@@ -304,6 +307,118 @@ test("disabling removes the subscription on the server and in the browser", asyn
   assert.deepEqual(app.state.requests.at(-1), { path: "unsubscribe", body: { endpoint: subscription.endpoint }, headers: { "Content-Type": "application/json" } });
   assert.equal(app.state.subscription, null);
   assert.deepEqual(app.view(), { status: texts.disabled, hint: "", enable: true, disable: false, test: false, name: true, saveName: false, code: true });
+});
+
+test("a device leaves without the server, which hears of it on the next visit", async () => {
+  // No answer, a server that fails, and a login page in the place of the server.
+  for (const away of [
+    () => { throw new TypeError("Failed to fetch"); },
+    () => [500, { error: "unsubscribe failed" }],
+    () => [401, null],
+    () => [200, null],
+  ]) {
+    const storage = createStorage();
+    const subscription = createBrowserSubscription();
+    const app = await openPage({
+      page: page({ codeRequired: true }),
+      subscription,
+      permission: "granted",
+      storage,
+      respond: (path) => (path === "unsubscribe" ? away() : refresh()),
+    });
+    await app.element("disable").click();
+    // From now on nothing arrives on this device, whatever the server knows.
+    assert.deepEqual(app.state.unsubscribed, [subscription.endpoint]);
+    assert.deepEqual(app.view(), { status: texts.disabled, hint: texts.notTold, enable: true, disable: false, test: false, name: true, saveName: false, code: true });
+    assert.deepEqual([...storage.items], [[LEFT_KEY, subscription.endpoint]]);
+    assert.equal(app.element("disable").disabled, false);
+
+    // The server is still away: the page says what holds for the device, and keeps the rest to itself.
+    const early = await openPage({ page: page(), permission: "granted", storage, respond: away });
+    assert.deepEqual(early.view(), { status: texts.disabled, hint: "", enable: true, disable: false, test: false, name: true, saveName: false, code: false });
+    assert.equal(storage.items.get(LEFT_KEY), subscription.endpoint);
+
+    const next = await openPage({ page: page(), permission: "granted", storage, respond: refresh });
+    assert.deepEqual(next.state.requests.map(({ path, body }) => ({ path, body })), [{ path: "unsubscribe", body: { endpoint: subscription.endpoint } }]);
+    assert.equal(storage.items.size, 0);
+    assert.equal(next.view().status, texts.disabled);
+  }
+});
+
+test("the server is told of a permission that was taken away in the meantime as well", async () => {
+  const storage = createStorage();
+  storage.setItem(LEFT_KEY, "https://fcm.googleapis.com/fcm/send/left");
+  const app = await openPage({ page: page(), permission: "denied", storage, respond: refresh });
+  assert.equal(app.state.requests[0].body.endpoint, "https://fcm.googleapis.com/fcm/send/left");
+  assert.equal(storage.items.size, 0);
+  assert.equal(app.view().status, texts.denied);
+});
+
+test("a device that left gives its place back before it subscribes anew", async () => {
+  // Without storage as well, for as long as the page stays open.
+  for (const storage of [createStorage(), null]) {
+    const subscription = createBrowserSubscription();
+    let away = false;
+    const app = await openPage({
+      page: page(),
+      subscription,
+      permission: "granted",
+      storage,
+      respond: () => {
+        if (away) { throw new TypeError("Failed to fetch"); }
+        return refresh();
+      },
+    });
+    away = true;
+    await app.element("disable").click();
+    assert.equal(app.view().hint, texts.notTold);
+
+    away = false;
+    app.state.requests.length = 0;
+    await app.element("enable").click();
+    // The other way round, a store with one place would turn the device away.
+    assert.deepEqual(app.state.requests.map(({ path }) => path), ["unsubscribe", "subscribe"]);
+    assert.deepEqual(app.state.requests[0].body, { endpoint: subscription.endpoint });
+    assert.notEqual(app.state.requests[1].body.subscription.endpoint, subscription.endpoint);
+    assert.equal(app.view().status, texts.enabled);
+    assert.equal(app.view().hint, "");
+
+    // Told once, and never again.
+    await app.element("disable").click();
+    assert.deepEqual(app.state.requests.map(({ path }) => path), ["unsubscribe", "subscribe", "unsubscribe"]);
+    assert.notEqual(app.state.requests[2].body.endpoint, subscription.endpoint);
+  }
+});
+
+test("a subscription in use is never taken from the server", async () => {
+  const subscription = createBrowserSubscription();
+  const storage = createStorage();
+  storage.setItem(LEFT_KEY, subscription.endpoint);
+  const app = await openPage({ page: page(), subscription, permission: "granted", storage, respond: refresh });
+  assert.deepEqual(app.state.requests.map(({ path }) => path), ["subscribe"]);
+  assert.equal(storage.items.size, 0);
+  assert.equal(app.view().status, texts.enabled);
+});
+
+test("a browser that does not let go of its subscription stays subscribed", async () => {
+  const subscription = createBrowserSubscription();
+  const app = await openPage({ page: page(), subscription, permission: "granted", respond: refresh });
+  subscription.unsubscribe = async () => { throw new Error("AbortError"); };
+  await app.element("disable").click();
+  assert.deepEqual(app.state.requests.map(({ path }) => path), ["subscribe"]);
+  assert.deepEqual(app.view(), { status: texts.enabled, hint: `${texts.failed} AbortError`, enable: false, disable: true, test: true, name: true, saveName: false, code: false });
+  assert.equal(app.storage.items.size, 0);
+  assert.equal(app.element("disable").disabled, false);
+});
+
+test("a browser with an unknown push service learns why it is refused", async () => {
+  const app = await openPage({
+    page: page(),
+    respond: () => [400, { error: "subscription endpoint is not a known push service", reason: "unknown-push-service" }],
+  });
+  await app.element("enable").click();
+  assert.equal(app.view().hint, texts.reasons["unknown-push-service"]);
+  assert.equal(app.view().enable, true);
 });
 
 test("blocked notifications are reported instead of asked for again", async () => {

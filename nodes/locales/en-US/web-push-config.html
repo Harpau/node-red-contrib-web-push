@@ -24,13 +24,24 @@
       devices are refused; devices that are already subscribed keep working. Blocked devices
       count as well. Set it close to the number of devices you expect: if strangers ever reach
       the subscription page, this is what stops them from filling the list.</dd>
-    <dt>Endpoints <span class="property-type">boolean</span></dt>
-    <dd>A subscription names the address of a push service, and Node-RED sends every notification
-      for that device to this address. By default only the push services of Chrome/Android,
-      Firefox, Safari/Apple and Edge/Windows are accepted. With this option any HTTPS address is
-      accepted: whoever can subscribe can then make Node-RED send requests to hosts of their
-      choice, also to hosts inside your own network. Leave it off unless you run a push service
-      of your own and only trusted people reach the subscription page.</dd>
+    <dt class="optional">Click URL <span class="property-type">string</span></dt>
+    <dd>Where a tap on a notification leads when neither <code>msg.payload.url</code> nor the
+      <i>web push send</i> node names a target, for example to a dashboard: an address
+      (<code>https://...</code>) or a path such as <code>/dashboard</code>. A path belongs to the
+      host name under which a device opened the subscription page, so one setting fits every
+      device. It is used as it stands: an <code>httpNodeRoot</code> is not put in front of it.
+      With an empty field a tap opens the subscription page. Test notifications lead to the same
+      place.</dd>
+    <dt class="optional">Push services <span class="property-type">string</span></dt>
+    <dd>Which push services are allowed next to those of Chrome/Android, Firefox, Safari/Apple
+      and Edge/Windows: host names, separated by commas. Only needed if you run a push service of
+      your own. A name allows exactly this host, not its subdomains, and a port other than 443
+      belongs to it: <code>push.example.com:8443</code>.<br>
+      The reason for the list: a subscription names the address of a push service, and Node-RED
+      sends every notification for that device to this address. If any address were allowed,
+      whoever can subscribe could make Node-RED send requests to hosts of their choice, also
+      inside your own network. A device with another push service is refused; the page says so,
+      and the Node-RED log names the host.</dd>
   </dl>
 
   <h3>Keep the key pair</h3>

@@ -7,6 +7,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # release.yml laesst dieselben Pruefungen laufen, bevor es eine Version bereitstellt.
+  workflow_call:
 
 permissions:
   contents: read
@@ -27,7 +29,9 @@ jobs:
           node-version: ${{ matrix.node-version }}
           cache: npm
       - run: npm ci
-      - run: npm test
+      # Dieselben Tests wie npm test. Der Lauf schlaegt auch dann fehl, wenn sie
+      # weniger als 95 Prozent der Zeilen erreichen.
+      - run: npm run test:coverage
       - run: npm audit --audit-level=moderate
       - run: npm run pack:check
 
@@ -55,3 +59,32 @@ jobs:
           # Ohne installiertes Node-RED sollen die Tests hier fehlschlagen
           # statt uebersprungen zu werden.
           REQUIRE_NODE_RED: "1"
+
+  # Oeffnet die Anmeldeseite und die Dialoge des Editors in einem echten
+  # Chromium, gegen ein echtes Node-RED und einen Push-Dienst auf demselben
+  # Rechner. Playwright ist wie Node-RED bewusst keine devDependency.
+  browser:
+    name: Chromium, Node-RED ${{ matrix.node-red }}
+    runs-on: ubuntu-latest
+    # Ein haengender Browser soll keine Rechenzeit verbrauchen.
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node-red: ["4", "5"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm install --no-save node-red@${{ matrix.node-red }} playwright@1
+      # Der vollstaendige Browser, ohne die kleinere "headless shell": Die
+      # stuerzt ab, sobald eine Push-Nachricht ankommt.
+      - run: npx playwright install --with-deps --no-shell chromium
+      - run: npm run test:browser
+        env:
+          # Ohne Node-RED oder Playwright sollen die Tests hier fehlschlagen
+          # statt uebersprungen zu werden.
+          REQUIRE_BROWSER_TESTS: "1"

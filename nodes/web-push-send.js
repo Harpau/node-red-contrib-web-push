@@ -1,6 +1,8 @@
 "use strict";
 
-const { deliver, requestOptions } = require("../lib/delivery");
+const { setMaxListeners } = require("node:events");
+
+const { deliverToAll, requestOptions } = require("../lib/delivery");
 const { DeviceSelectionError, parseDeviceSelection, selectEntries } = require("../lib/devices");
 const { logTime } = require("../lib/log-time");
 const {
@@ -13,7 +15,6 @@ const { sendPush } = require("../lib/push-client");
 const { ID_PATTERN, describeStoreError } = require("../lib/subscription-store");
 const { SubscriptionError } = require("../lib/subscriptions");
 
-const CONCURRENCY = 10;
 // Where the title, the click URL and the icon of a node come from: a text
 // of the node itself ("str"), or the name of a place to read for each
 // message. Nodes saved before the choice existed carry texts.
@@ -26,20 +27,6 @@ const STATUS = Object.freeze({
   ready: Object.freeze({ fill: "green", shape: "dot", text: "ready" }),
   sending: Object.freeze({ fill: "blue", shape: "dot", text: "sending" }),
 });
-
-async function runWithConcurrency(items, limit, worker) {
-  const results = new Array(items.length);
-  let next = 0;
-  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) {
-      const index = next;
-      next += 1;
-      results[index] = await worker(items[index], index);
-    }
-  });
-  await Promise.all(runners);
-  return results;
-}
 
 /**
  * The subscriptions one message goes to. `fromStore` says whether they are
@@ -110,7 +97,18 @@ module.exports = function registerWebPushSendNode(RED, dependencies = {}) {
     };
     node.pushConfig = RED.nodes.getNode(config.config);
 
-    const setStatus = (status) => node.status({ ...status });
+    // Ends the waiting for a repeated attempt when the node closes. Any
+    // number of messages may wait at the same time; Node.js before 22.13
+    // would warn about more than ten.
+    const closing = new AbortController();
+    setMaxListeners(0, closing.signal);
+    const setStatus = (status) => {
+      // A message that ends after the node was closed must not write into
+      // the status of the node that took its place.
+      if (!closing.signal.aborted) {
+        node.status({ ...status });
+      }
+    };
     // The status shows the outcome of the last message and when it was.
     const setResultStatus = (fill, shape, text) => setStatus({ fill, shape, text: `${text} at ${logTime(now())}` });
 
@@ -140,13 +138,19 @@ module.exports = function registerWebPushSendNode(RED, dependencies = {}) {
       }
     });
 
-    /** Title, click URL, icon and tag for one message, where msg.payload does not set them. */
+    /**
+     * Title, click URL, icon and tag for one message, where msg.payload does
+     * not set them. The click URL of the config node stands in for this one.
+     */
     const defaultsFor = async (msg) => {
       const defaults = { ...node.defaults };
       for (const field of SOURCED_DEFAULTS) {
         if (node.defaultTypes[field] !== "str") {
           defaults[field] = await readSource(node.defaults[field], node.defaultTypes[field], msg);
         }
+      }
+      if (String(defaults.url ?? "").trim() === "") {
+        defaults.url = node.pushConfig.clickUrl;
       }
       return defaults;
     };
@@ -211,19 +215,32 @@ module.exports = function registerWebPushSendNode(RED, dependencies = {}) {
       }
 
       setStatus(STATUS.sending);
-      const subscriptionOptions = node.pushConfig.subscriptionOptions();
+      const outcomes = await deliverToAll({
+        targets,
+        notification,
+        options,
+        subscriptionOptions: node.pushConfig.subscriptionOptions(),
+        send,
+        order: node.pushConfig.deliveryOrder,
+        // A stored device may have been removed or blocked since the message came.
+        isWanted: async (raw) => !fromStore
+          || store.get(raw.endpoint).then((entry) => entry !== undefined && entry.blocked !== true, () => false),
+        onRetry: (number) => setStatus({ fill: "blue", shape: "ring", text: `retrying ${number}` }),
+        signal: closing.signal,
+        ...dependencies.timing,
+      });
+
       const localProblems = new Map();
       const noteLocalProblem = (detail) => localProblems.set(detail, (localProblems.get(detail) || 0) + 1);
-
-      const outcomes = await runWithConcurrency(targets, CONCURRENCY, async (raw) => {
-        const outcome = await deliver({ subscription: raw, notification, options, subscriptionOptions, send });
+      outcomes.forEach((outcome, index) => {
+        const raw = targets[index];
         if (outcome.localProblem) {
           noteLocalProblem(outcome.localProblem);
         } else if (outcome.invalid && fromStore) {
           // A stored entry that is no usable subscription fails every time,
           // and no flow can change that. One from msg.subscription is input
           // of the flow, which gets the answer in msg.webPush.
-          noteLocalProblem(outcome.result.error);
+          noteLocalProblem(`${outcome.result.error} (${outcome.result.endpointHost})`);
         }
         // The id lets a flow name the device to the devices node.
         if (fromStore && typeof raw?.id === "string" && ID_PATTERN.test(raw.id)) {
@@ -233,7 +250,6 @@ module.exports = function registerWebPushSendNode(RED, dependencies = {}) {
         if (fromStore && typeof raw?.endpoint === "string") {
           outcome.storedEndpoint = raw.endpoint;
         }
-        return outcome;
       });
 
       const expired = outcomes.filter((outcome) => outcome.expired).map((outcome) => outcome.endpoint);
@@ -246,10 +262,12 @@ module.exports = function registerWebPushSendNode(RED, dependencies = {}) {
             node.warn(`expired subscriptions could not be removed: ${describeStoreError(error)}`);
           }
         }
-        // What happened to the other entries is kept with them, for the device list.
+        // What happened to the other entries is kept with them, for the
+        // device list. A message that a newer one replaced says nothing about
+        // the device: that newer one reached it.
         try {
           await store.recordDeliveries(outcomes
-            .filter((outcome) => outcome.storedEndpoint !== undefined && !outcome.expired)
+            .filter((outcome) => outcome.storedEndpoint !== undefined && !outcome.expired && !outcome.replaced)
             .map((outcome) => ({ endpoint: outcome.storedEndpoint, ok: outcome.result.ok, error: outcome.result.error })));
         } catch (error) {
           node.warn(`delivery times could not be noted: ${describeStoreError(error)}`);
@@ -286,6 +304,11 @@ module.exports = function registerWebPushSendNode(RED, dependencies = {}) {
         forward([null, msg]);
       }
       finish();
+    });
+
+    node.on("close", (done) => {
+      closing.abort();
+      done();
     });
   }
 

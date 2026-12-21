@@ -8,11 +8,19 @@ const {
   buildNotification,
   buildSendOptions,
   mergeSendOptions,
+  parseClickTarget,
   serializeForSubscription,
 } = require("../lib/notification");
 
 test("a string payload becomes the body with the default title", () => {
   assert.deepEqual(buildNotification("Door open", { title: "Home" }), { title: "Home", body: "Door open" });
+});
+
+test("a number or a truth value becomes the body as text", () => {
+  assert.equal(buildNotification(21.5, { title: "Home" }).body, "21.5");
+  assert.equal(buildNotification(0, { title: "Home" }).body, "0");
+  assert.equal(buildNotification(true, { title: "Home" }).body, "true");
+  assert.equal(buildNotification(false, { title: "Home" }).body, "false");
 });
 
 test("an object payload overrides node defaults", () => {
@@ -35,8 +43,10 @@ test("invalid payloads fail with a clear message", () => {
   assert.throws(() => buildNotification(undefined, { title: "x" }), NotificationError);
   assert.throws(() => buildNotification(["a"], { title: "x" }), /string or an object/);
   assert.throws(() => buildNotification("x", {}), /title is missing/);
-  assert.throws(() => buildNotification({ title: "x", url: "/relative" }), /absolute URL/);
-  assert.throws(() => buildNotification({ title: "x", url: "file:///etc/passwd" }), /http or https/);
+  assert.throws(() => buildNotification({ title: "x", url: "relative" }), /^NotificationError: notification url must be an absolute URL or a path such as \/dashboard$/);
+  assert.throws(() => buildNotification({ title: "x", url: "file:///etc/passwd" }), /notification url must use http or https/);
+  assert.throws(() => buildNotification({ title: "x", icon: "/icon.png" }), /notification icon must be an absolute URL$/);
+  assert.throws(() => buildNotification({ title: "x", image: "image.png" }), /notification image must be an absolute URL$/);
   assert.throws(() => buildNotification({ title: "x", badge: -1 }), /badge/);
   assert.throws(() => buildNotification({ title: "x", dir: "up" }), /dir/);
   assert.throws(() => buildNotification({ title: { a: 1 } }), /title must be a string/);
@@ -63,6 +73,38 @@ test("serializes declarative web push only when a click URL exists", () => {
     { web_push: 8030, notification: { title: "T", body: "Body", navigate: "https://nodered.example/web-push/" } },
   );
   assert.equal(notification.navigate, undefined, "the shared notification object stays unchanged");
+});
+
+test("a click target is an address or a path on the server of the device", () => {
+  const appUrl = "https://nodered.example/red/web-push/";
+  const completed = (url) => {
+    const { navigate } = JSON.parse(serializeForSubscription({ title: "T", navigate: parseClickTarget(url, "click URL") }, { appUrl })).notification;
+    return navigate;
+  };
+  assert.equal(completed("/dashboard"), "https://nodered.example/dashboard");
+  assert.equal(completed(" /ui/#/1?x=2 "), "https://nodered.example/ui/#/1?x=2");
+  assert.equal(completed("/"), "https://nodered.example/");
+  assert.equal(completed("https://wiki.example/a b"), "https://wiki.example/a%20b");
+  for (const unset of [undefined, null, "", "   "]) {
+    assert.equal(parseClickTarget(unset, "click URL"), undefined);
+    assert.equal(completed(unset), appUrl);
+  }
+
+  // What looks like a path but names another server, in the ways a URL parser reads it.
+  // The last two name the server that the check itself uses as a stand-in.
+  for (const url of [
+    "//other.example/x", "/\\other.example", "/\t/other.example", "/\n\\other.example", "\\\\other.example", "//", "/\t/[",
+    "//device.invalid/x", "/\\device.invalid/x",
+  ]) {
+    assert.throws(() => parseClickTarget(url, "click URL"), /^NotificationError: click URL must be an absolute URL or a path such as \/dashboard$/, JSON.stringify(url));
+  }
+  assert.equal(completed("/.//other.example"), "https://nodered.example//other.example");
+  assert.throws(() => parseClickTarget("dashboard", "click URL"), /click URL must be an absolute URL or a path/);
+  assert.throws(() => parseClickTarget("javascript:alert(1)", "click URL"), /click URL must use http or https/);
+
+  // Without the address of a page, the path is left to the service worker.
+  const alone = JSON.parse(serializeForSubscription(buildNotification({ title: "T", url: "/dashboard" }), {}));
+  assert.deepEqual(alone, { notification: { title: "T", navigate: "/dashboard" } });
 });
 
 test("the badge count is sent inside the notification and next to it", () => {

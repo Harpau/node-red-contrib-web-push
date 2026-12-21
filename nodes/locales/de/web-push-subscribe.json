@@ -20,6 +20,7 @@
     },
     "hint": {
       "path": "Pfad der Seite unterhalb der Adresse von Node-RED.",
+      "pathInUse": "Denselben Pfad verwendet schon der Node „__node__“. Nur einer der beiden ist dort erreichbar, deshalb einen anderen Pfad wählen.",
       "publicUrl": "Adresse, unter der Geräte Node-RED über HTTPS erreichen. Sie dient nur dem Link und dem QR-Code darunter.",
       "publicUrlEditor": "Leer: die Adresse dieses Editors.",
       "publicUrlNeeded": "Dieser Editor wurde ohne HTTPS geladen, seine eigene Adresse nützt Geräten deshalb nichts. Ohne Adresse in diesem Feld gibt es weder Link noch QR-Code.",
