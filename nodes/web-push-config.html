@@ -2,7 +2,8 @@
 (function() {
   // The device list of a deployed config node. Everything a device sent,
   // such as its name, is put into the page as text and never as HTML.
-  function setupDeviceList(nodeId) {
+  // `tr` gives a text of nodes/locales/<language>/web-push-config.json.
+  function setupDeviceList(nodeId, tr) {
     const container = $("#web-push-config-devices");
     const summary = $("#web-push-config-devices-summary");
     const url = "webpush-admin/" + encodeURIComponent(nodeId) + "/devices";
@@ -22,15 +23,32 @@
       container.empty().append($("<div>").addClass("web-push-config-devices-message").text(text));
     };
 
+    // The server answers in English. The answers that the list is likely to
+    // show appear in the language of the editor, any other one as it came.
+    const serverError = function(text) {
+      switch (text) {
+        case "web-push config is invalid":
+          return tr("error.invalidConfig");
+        case "device is blocked":
+          return tr("error.deviceBlocked");
+        case "subscription store could not be read":
+          return tr("error.storeRead");
+        case "subscription store could not be changed":
+          return tr("error.storeWrite");
+        default:
+          return text;
+      }
+    };
+
     const errorOf = function(xhr) {
       const answer = xhr.responseJSON;
       if (answer && typeof answer.error === "string") {
-        return answer.error;
+        return serverError(answer.error);
       }
       if (xhr.status === 401 || xhr.status === 403) {
-        return "you do not have the permission for this";
+        return tr("error.noPermission");
       }
-      return xhr.status ? "HTTP " + xhr.status : "no answer from Node-RED";
+      return xhr.status ? tr("error.http", { status: xhr.status }) : tr("error.noAnswer");
     };
 
     const post = function(device, action, body) {
@@ -53,11 +71,11 @@
         .fail(function(xhr) {
           summary.text("");
           if (xhr.status === 404) {
-            showMessage("Deploy this config node to see the devices that subscribed with it.");
+            showMessage(tr("devices.notDeployed"));
           } else if (xhr.status === 401 || xhr.status === 403) {
-            showMessage("You do not have the permission to see the devices.");
+            showMessage(tr("devices.noPermission"));
           } else {
-            showMessage("The devices could not be loaded: " + errorOf(xhr) + ".");
+            showMessage(tr("devices.loadFailed", { error: errorOf(xhr) }));
           }
         });
     };
@@ -73,13 +91,15 @@
           load({
             id: gone ? undefined : device.id,
             failed: true,
-            text: gone ? "That device is no longer in the list." : "That did not work: " + errorOf(xhr) + "."
+            text: gone ? tr("devices.gone") : tr("devices.actionFailed", { error: errorOf(xhr) })
           });
         });
     };
 
     const label = function(device) {
-      return (device.name ? "\"" + device.name + "\"" : "without a name") + " (" + device.endpointHost + ")";
+      return device.name
+        ? tr("devices.named", { name: device.name, host: device.endpointHost })
+        : tr("devices.unnamed", { host: device.endpointHost });
     };
 
     const startRename = function(item, device) {
@@ -88,11 +108,11 @@
         return;
       }
       const name = head.find(".web-push-config-device-name").hide();
-      const input = $("<input>").attr({ type: "text", maxlength: 64, placeholder: "Device name" })
+      const input = $("<input>").attr({ type: "text", maxlength: 64, placeholder: tr("devices.namePlaceholder") })
         .css({ width: "auto", flex: "1 1 auto", minWidth: 0 }).val(device.name || "").insertAfter(name);
       const save = function() {
         run(item, device, "rename", { name: input.val() }, function(answer) {
-          return { id: device.id, text: answer.device && answer.device.name ? "Renamed." : "The name was removed." };
+          return { id: device.id, text: answer.device && answer.device.name ? tr("devices.renamed") : tr("devices.nameRemoved") };
         });
       };
       const cancel = function() {
@@ -101,8 +121,8 @@
         name.show();
       };
       const buttons = $("<span>").css({ whiteSpace: "nowrap" }).insertAfter(input);
-      $("<button>").attr("type", "button").addClass("red-ui-button red-ui-button-small").text("Save").on("click", save).appendTo(buttons);
-      $("<button>").attr("type", "button").addClass("red-ui-button red-ui-button-small").css({ marginLeft: "4px" }).text("Cancel").on("click", cancel).appendTo(buttons);
+      $("<button>").attr("type", "button").addClass("red-ui-button red-ui-button-small").text(tr("devices.save")).on("click", save).appendTo(buttons);
+      $("<button>").attr("type", "button").addClass("red-ui-button red-ui-button-small").css({ marginLeft: "4px" }).text(tr("devices.cancel")).on("click", cancel).appendTo(buttons);
       // Enter and Escape belong to this field, not to the dialog around it.
       input.on("keydown", function(event) {
         if (event.key === "Enter" || event.key === "Escape") {
@@ -120,27 +140,26 @@
 
     const confirmRemove = function(item, device) {
       const text = $("<div>");
-      $("<p>").text("Remove the device " + label(device) + "?").appendTo(text);
-      $("<p>").text("It gets no more notifications. When it opens the subscription page again, it is asked for the "
-        + "registration code, or it subscribes again at once if no code is set. To keep a device out, block it instead.").appendTo(text);
+      $("<p>").text(tr("devices.removeQuestion", { device: label(device) })).appendTo(text);
+      $("<p>").text(tr("devices.removeEffect")).appendTo(text);
       const notification = RED.notify(text, {
         modal: true,
         fixed: true,
         type: "warning",
         buttons: [
           {
-            text: "Cancel",
+            text: tr("devices.cancel"),
             click: function() {
               notification.close();
             }
           },
           {
-            text: "Remove device",
+            text: tr("devices.removeConfirm"),
             class: "primary",
             click: function() {
               notification.close();
               run(item, device, "remove", {}, function() {
-                return { text: "The device " + label(device) + " was removed." };
+                return { text: tr("devices.removed", { device: label(device) }) };
               });
             }
           }
@@ -155,24 +174,26 @@
       if (device.name) {
         name.text(device.name);
       } else {
-        name.addClass("web-push-config-device-unnamed").text("no name");
+        name.addClass("web-push-config-device-unnamed").text(tr("devices.noName"));
       }
       if (device.blocked) {
-        $("<span>").addClass("web-push-config-device-blocked").text("blocked").appendTo(head);
+        $("<span>").addClass("web-push-config-device-blocked").text(tr("devices.blocked")).appendTo(head);
       }
       $("<span>").addClass("web-push-config-device-host").text(device.endpointHost).appendTo(head);
 
       const facts = $("<div>").addClass("web-push-config-device-facts").appendTo(item);
-      const seen = device.updatedAt && device.updatedAt !== device.createdAt ? ", last opened " + time(device.updatedAt) : "";
-      $("<div>").text("Registered " + (time(device.createdAt) || "at an unknown time") + seen).appendTo(facts);
+      const created = time(device.createdAt);
+      const registered = created ? tr("devices.registered", { time: created }) : tr("devices.registeredUnknown");
+      const opened = device.updatedAt && device.updatedAt !== device.createdAt ? time(device.updatedAt) : "";
+      $("<div>").text(opened ? tr("devices.opened", { registered: registered, time: opened }) : registered).appendTo(facts);
       $("<div>").text(device.lastSuccessAt
-        ? "Last notification accepted by the push service " + time(device.lastSuccessAt)
-        : "No notification accepted by the push service yet").appendTo(facts);
+        ? tr("devices.accepted", { time: time(device.lastSuccessAt) })
+        : tr("devices.neverAccepted")).appendTo(facts);
       if (device.failures > 0) {
-        $("<div>").addClass("web-push-config-device-failed").text(
-          (device.failures === 1 ? "The last notification failed " : "The last " + device.failures + " notifications failed, most recently ")
-          + time(device.lastFailureAt) + ": " + (device.lastError || "unknown error")
-        ).appendTo(facts);
+        // The reason is the text of the server, the same one that msg.webPush and the log show.
+        const failure = { number: device.failures, time: time(device.lastFailureAt), error: device.lastError || tr("devices.unknownError") };
+        $("<div>").addClass("web-push-config-device-failed")
+          .text(device.failures === 1 ? tr("devices.failedOnce", failure) : tr("devices.failedOften", failure)).appendTo(facts);
       }
 
       const buttons = $("<div>").addClass("web-push-config-device-buttons").appendTo(item);
@@ -181,35 +202,34 @@
           .append($("<i>").addClass("fa " + icon)).append(document.createTextNode(" " + text))
           .on("click", click).appendTo(buttons);
       };
-      button("Rename", "fa-pencil", function() {
+      button(tr("devices.rename"), "fa-pencil", function() {
         startRename(item, device);
       });
-      const test = button("Send test", "fa-paper-plane", function() {
+      const test = button(tr("devices.test"), "fa-paper-plane", function() {
         run(item, device, "test", {}, function(answer) {
           if (answer.ok) {
-            return { id: device.id, text: "Test notification accepted by " + answer.endpointHost + " (HTTP " + answer.statusCode + "). The device should show it shortly." };
+            return { id: device.id, text: tr("devices.testAccepted", { host: answer.endpointHost, status: answer.statusCode }) };
           }
-          return {
-            id: answer.removed ? undefined : device.id,
-            failed: true,
-            text: "Test notification for " + label(device) + " failed: " + answer.error + "."
-              + (answer.removed ? " The push service reports the subscription as gone, so the device was removed." : "")
-          };
+          const failure = { device: label(device), error: answer.error };
+          if (answer.removed) {
+            return { failed: true, text: tr("devices.testFailedRemoved", failure) };
+          }
+          return { id: device.id, failed: true, text: tr("devices.testFailed", failure) };
         });
       });
       if (device.blocked) {
-        test.prop("disabled", true).attr("title", "Nothing is sent to a blocked device");
+        test.prop("disabled", true).attr("title", tr("devices.testBlocked"));
       }
-      button(device.blocked ? "Unblock" : "Block", device.blocked ? "fa-unlock" : "fa-ban", function() {
+      button(device.blocked ? tr("devices.unblock") : tr("devices.block"), device.blocked ? "fa-unlock" : "fa-ban", function() {
         run(item, device, device.blocked ? "unblock" : "block", {}, function() {
-          return { id: device.id, text: device.blocked ? "Unblocked: the device gets notifications again." : "Blocked: nothing is sent to this device." };
+          return { id: device.id, text: device.blocked ? tr("devices.nowUnblocked") : tr("devices.nowBlocked") };
         });
       });
-      button("Remove", "fa-trash", function() {
+      button(tr("devices.remove"), "fa-trash", function() {
         confirmRemove(item, device);
       });
       if (!mayChange) {
-        buttons.find("button").prop("disabled", true).attr("title", "You do not have the permission to change devices");
+        buttons.find("button").prop("disabled", true).attr("title", tr("devices.readOnly"));
       }
 
       if (note) {
@@ -223,13 +243,14 @@
       const blocked = devices.filter(function(device) {
         return device.blocked;
       }).length;
-      summary.text(devices.length + " of at most " + answer.maxSubscriptions + (blocked > 0 ? ", " + blocked + " blocked" : ""));
+      const counts = { number: devices.length, max: answer.maxSubscriptions, blocked: blocked };
+      summary.text(blocked > 0 ? tr("devices.summaryBlocked", counts) : tr("devices.summary", counts));
       container.empty();
       if (note && note.id === undefined) {
         noteLine(note).addClass("web-push-config-devices-message").appendTo(container);
       }
       if (devices.length === 0) {
-        $("<div>").addClass("web-push-config-devices-message").text("No device has subscribed yet.").appendTo(container);
+        $("<div>").addClass("web-push-config-devices-message").text(tr("devices.none")).appendTo(container);
         return;
       }
       devices.forEach(function(device) {
@@ -240,7 +261,7 @@
     $("#web-push-config-devices-refresh").on("click", function() {
       load();
     });
-    showMessage("Loading ...");
+    showMessage(tr("devices.loading"));
     load();
   }
 
@@ -257,7 +278,26 @@
     credentials: {
       privateKey: { type: "password" }
     },
+    // A config node is not in the palette. The editor still takes this name
+    // for the title of the dialog and of the help, like for the other nodes.
+    paletteLabel: "web push config",
     oneditprepare: function() {
+      const node = this;
+      // A text of the catalog names its values as __name__. They are filled in
+      // here, in one pass, and the translation library of the editor only gets
+      // each placeholder back as its own value. A device name may contain the
+      // syntax of that library, and the one in Node-RED 4.0 then fills in the
+      // wrong place.
+      const tr = function(key, values) {
+        const given = values || {};
+        const placeholders = {};
+        Object.keys(given).forEach(function(name) {
+          placeholders[name] = "__" + name + "__";
+        });
+        return node._("web-push-config." + key, placeholders).replace(/__(\w+)__/g, function(match, name) {
+          return Object.prototype.hasOwnProperty.call(given, name) ? String(given[name]) : match;
+        });
+      };
       const button = $("#web-push-config-generate");
       const message = $("#web-push-config-generate-message");
       const publicKey = $("#node-config-input-publicKey");
@@ -269,10 +309,10 @@
           .done(function(keys) {
             publicKey.val(keys.publicKey).trigger("change");
             privateKey.val(keys.privateKey).trigger("change");
-            message.text("New key pair generated. Deploy to store it. A device that subscribed with another key gets nothing until it has opened the subscription page again.");
+            message.text(tr("keys.generated"));
           })
           .fail(function() {
-            message.text("Key generation failed.");
+            message.text(tr("keys.failed"));
           })
           .always(function() {
             button.prop("disabled", false);
@@ -286,35 +326,33 @@
           return;
         }
         // New keys cut off every subscribed device, so ask before replacing a pair.
-        const notification = RED.notify(
-          "<p>Replace the existing VAPID keys?</p>"
-          + "<p>After the next deploy no device gets notifications until it has opened the subscription page again. "
-          + "It then renews its subscription by itself and keeps its name.</p>",
-          {
-            modal: true,
-            fixed: true,
-            type: "warning",
-            buttons: [
-              {
-                text: "Cancel",
-                click: function() {
-                  notification.close();
-                }
-              },
-              {
-                text: "Replace keys",
-                class: "primary",
-                click: function() {
-                  notification.close();
-                  generate();
-                }
+        const question = $("<div>");
+        $("<p>").text(tr("keys.replaceQuestion")).appendTo(question);
+        $("<p>").text(tr("keys.replaceEffect")).appendTo(question);
+        const notification = RED.notify(question, {
+          modal: true,
+          fixed: true,
+          type: "warning",
+          buttons: [
+            {
+              text: tr("keys.cancel"),
+              click: function() {
+                notification.close();
               }
-            ]
-          }
-        );
+            },
+            {
+              text: tr("keys.replace"),
+              class: "primary",
+              click: function() {
+                notification.close();
+                generate();
+              }
+            }
+          ]
+        });
       });
 
-      setupDeviceList(this.id);
+      setupDeviceList(this.id, tr);
     },
     label: function() {
       return this.name || "web push config";
@@ -325,49 +363,54 @@
 
 <script type="text/html" data-template-name="web-push config">
   <div class="form-row">
-    <label for="node-config-input-name"><i class="fa fa-tag"></i> Name</label>
+    <label for="node-config-input-name"><i class="fa fa-tag"></i> <span data-i18n="node-red:common.label.name"></span></label>
     <input type="text" id="node-config-input-name">
   </div>
   <div class="form-row">
-    <label for="node-config-input-subject"><i class="fa fa-envelope"></i> Subject</label>
-    <input type="text" id="node-config-input-subject" placeholder="mailto:admin@example.com">
+    <label for="node-config-input-subject"><i class="fa fa-envelope"></i> <span data-i18n="web-push-config.label.subject"></span></label>
+    <input type="text" id="node-config-input-subject" data-i18n="[placeholder]web-push-config.placeholder.subject">
+    <div class="web-push-hint" data-i18n="[html]web-push-config.hint.subject"></div>
   </div>
   <div class="form-row">
-    <label for="node-config-input-publicKey"><i class="fa fa-key"></i> Public key</label>
+    <label for="node-config-input-publicKey"><i class="fa fa-key"></i> <span data-i18n="web-push-config.label.publicKey"></span></label>
     <input type="text" id="node-config-input-publicKey">
   </div>
   <div class="form-row">
-    <label for="node-config-input-privateKey"><i class="fa fa-lock"></i> Private key</label>
+    <label for="node-config-input-privateKey"><i class="fa fa-lock"></i> <span data-i18n="web-push-config.label.privateKey"></span></label>
     <input type="password" id="node-config-input-privateKey">
   </div>
   <div class="form-row">
     <label></label>
-    <button type="button" class="red-ui-button" id="web-push-config-generate"><i class="fa fa-refresh"></i> Generate VAPID keys</button>
+    <button type="button" class="red-ui-button" id="web-push-config-generate"><i class="fa fa-refresh"></i> <span data-i18n="web-push-config.label.generate"></span></button>
+    <div class="web-push-hint" data-i18n="web-push-config.hint.keys"></div>
     <div class="form-tips" id="web-push-config-generate-message" style="margin-top: 6px;"></div>
   </div>
   <div class="form-row">
-    <label for="node-config-input-maxSubscriptions"><i class="fa fa-users"></i> Max. subscriptions</label>
+    <label for="node-config-input-maxSubscriptions"><i class="fa fa-users"></i> <span data-i18n="web-push-config.label.maxSubscriptions"></span></label>
     <input type="number" id="node-config-input-maxSubscriptions" min="1">
+    <div class="web-push-hint" data-i18n="web-push-config.hint.maxSubscriptions"></div>
   </div>
   <div class="form-row">
-    <label for="node-config-input-allowAnyEndpoint"><i class="fa fa-globe"></i> Endpoints</label>
-    <input type="checkbox" id="node-config-input-allowAnyEndpoint" style="width: auto; vertical-align: top;">
-    <span>Allow push services other than the known browser services</span>
+    <label for="node-config-input-allowAnyEndpoint" style="vertical-align: top;"><i class="fa fa-globe"></i> <span data-i18n="web-push-config.label.endpoints"></span></label>
+    <input type="checkbox" id="node-config-input-allowAnyEndpoint" style="display: inline-block; width: auto; vertical-align: top; margin-top: 4px;">
+    <label for="node-config-input-allowAnyEndpoint" style="width: 70%; vertical-align: top;" data-i18n="web-push-config.label.allowAnyEndpoint"></label>
+    <div class="web-push-hint" data-i18n="web-push-config.hint.endpoints"></div>
   </div>
   <div class="form-row web-push-config-devices-row">
     <div class="web-push-config-devices-title">
-      <span><i class="fa fa-mobile"></i> Devices</span>
+      <span><i class="fa fa-mobile"></i> <span data-i18n="web-push-config.label.devices"></span></span>
       <span id="web-push-config-devices-summary" class="web-push-config-devices-summary"></span>
-      <button type="button" class="red-ui-button red-ui-button-small" id="web-push-config-devices-refresh" title="Load the list again"><i class="fa fa-refresh"></i></button>
+      <button type="button" class="red-ui-button red-ui-button-small" id="web-push-config-devices-refresh" data-i18n="[title]web-push-config.devices.reload"><i class="fa fa-refresh"></i></button>
     </div>
     <div id="web-push-config-devices" class="web-push-config-devices"></div>
-    <div class="form-tips" style="margin-top: 6px;">
-      What you do in this list takes effect at once, without a deploy, also when you cancel this dialog.
-    </div>
+    <div class="form-tips" style="margin-top: 6px;" data-i18n="web-push-config.hint.devices"></div>
   </div>
 </script>
 
 <style>
+  /* A short explanation below a field, in line with the field. The same rule is in every node of this package. */
+  .web-push-hint { margin: 3px 0 0 104px; font-size: 12px; line-height: 1.45; color: var(--red-ui-primary-text-color, #555); }
+  .web-push-hint code { font-size: inherit; }
   /* The line under the key button has a frame and a background of its own, so without a text it would
      show as an empty bar. ":empty" needs the element without any content, also without white space. */
   #web-push-config-generate-message:empty { display: none; }
@@ -387,60 +430,3 @@
   .web-push-config-device-note { font-size: 12px; line-height: 1.5; margin-top: 6px; }
   .web-push-config-device-failed { color: var(--red-ui-text-color-error, #AD1625); }
 </style>
-
-<script type="text/html" data-help-name="web-push config">
-  <p>VAPID identity and subscription store for standard Web Push.</p>
-  <h3>Properties</h3>
-  <dl class="message-properties">
-    <dt>Subject <span class="property-type">string</span></dt>
-    <dd>Contact for the push services: a <code>mailto:</code> address or an <code>https:</code> URL.
-      Do not use <code>https://localhost</code>; Apple rejects it.</dd>
-    <dt>Public key / Private key <span class="property-type">string</span></dt>
-    <dd>VAPID key pair in base64url. Use <b>Generate VAPID keys</b> once and deploy.
-      The private key is stored as a Node-RED credential. Browsers bind each subscription to the
-      public key, so after a new key pair no device gets notifications until it has opened the
-      subscription page again (see <b>Devices</b> below). The button therefore asks before it
-      replaces keys that are already there. Both keys have to come from the same pair; otherwise
-      the nodes show <code>invalid config</code> and the Node-RED log names the reason.</dd>
-    <dt>Max. subscriptions <span class="property-type">number</span></dt>
-    <dd>Upper limit for stored subscriptions. Default 20. Once it is reached, new devices are
-      refused; devices that are already subscribed keep working. Set it close to the number of
-      devices you expect.</dd>
-    <dt>Endpoints <span class="property-type">boolean</span></dt>
-    <dd>By default only the push services of Chrome/Android, Firefox, Safari/Apple and Edge/Windows
-      are accepted. This keeps crafted subscriptions from making Node-RED send requests to other hosts.</dd>
-  </dl>
-  <h3>Devices</h3>
-  <p>The list shows the devices that subscribed with this config node, once it is deployed: the name
-    a device gave itself, its push service, when it registered and last opened the subscription page,
-    and when a push service last accepted a notification for it. If the last notifications failed,
-    the list says how many and why.</p>
-  <dl class="message-properties">
-    <dt>Rename</dt>
-    <dd>Gives the device another name, or none. The name stays when the device opens the page again.</dd>
-    <dt>Send test</dt>
-    <dd>Sends a test notification to this device only and shows the answer of its push service.
-      An accepted notification is not yet a shown one: the push service delivers it when it reaches
-      the device.</dd>
-    <dt>Block / Unblock</dt>
-    <dd>Nothing is sent to a blocked device, and it stays in the list. It cannot lift the block by
-      opening the page or by unsubscribing; the page tells it that it is blocked.</dd>
-    <dt>Remove</dt>
-    <dd>Deletes the device. When it opens the page again, it is asked for the registration code, or
-      it subscribes again at once if no code is set.</dd>
-  </dl>
-  <p>What you do in the list takes effect at once and needs no deploy. A blocked device still counts
-    towards <b>Max. subscriptions</b>.</p>
-  <p>Blocking stops one subscription. Whoever knows the registration code can subscribe again as a
-    new device, so change the code as well if somebody has to stay out.</p>
-  <p>After new VAPID keys were deployed, the old subscriptions fail with an answer such as
-    <code>push service answered HTTP 403</code>. Each device repairs that by itself the next time it
-    opens the subscription page: it subscribes again with the new key and keeps its entry and name.</p>
-  <h3>Details</h3>
-  <p>Subscriptions are stored in <code>&lt;userDir&gt;/web-push/&lt;config-id&gt;.json</code>.
-    If that file cannot be read as a subscription store, it is renamed to
-    <code>&lt;config-id&gt;.json.broken-&lt;time&gt;</code>, a warning is logged and the store starts
-    empty. The devices then have to subscribe again.</p>
-  <p>With <code>adminAuth</code> the list needs the permission <code>web-push.read</code> and its
-    buttons <code>web-push.write</code>.</p>
-</script>

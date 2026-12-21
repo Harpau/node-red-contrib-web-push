@@ -1,0 +1,94 @@
+<script type="text/html" data-help-name="web-push subscribe">
+  <p>Liefert eine kleine Web-App aus, auf der sich Browser, Telefone und Tablets für
+    Benachrichtigungen anmelden, und meldet dem Flow jede Anmeldung.</p>
+  <p><b>Die Seite schützen.</b> Ohne Anmeldecode kann sich jeder anmelden, der die Seite öffnen
+    kann, und erhält dann jede Benachrichtigung, die an alle Geräte geht. Ist Node-RED aus dem
+    Internet erreichbar, einen Anmeldecode setzen oder den Pfad mit <code>httpNodeAuth</code>,
+    <code>httpNodeMiddleware</code> oder einem Reverse Proxy schützen. Die Seite muss nur
+    erreichbar sein, während sich ein Gerät anmeldet; die Zustellung selbst braucht sie nicht.</p>
+
+  <h3>Eigenschaften</h3>
+  <dl class="message-properties">
+    <dt>Pfad <span class="property-type">string</span></dt>
+    <dd>Wo die Seite ausgeliefert wird: unter der Adresse von Node-RED, gefolgt von
+      <code>httpNodeRoot</code> aus der Einstellungsdatei, dem Pfad und einem <code>/</code>. Mit
+      dem Pfad <code>/web-push</code> und ohne <code>httpNodeRoot</code> ist das zum Beispiel
+      <code>https://example.com/web-push/</code>, und ein <code>httpNodeRoot</code> von
+      <code>/api</code> verschiebt die Seite dort nach <code>/api/web-push/</code>. Der Dialog
+      zeigt den Teil nach der Adresse. Ein Pfad besteht aus Buchstaben, Ziffern, <code>-</code>
+      und <code>_</code>, in einem oder mehreren Teilen, die ein <code>/</code> trennt, und jeder
+      Subscribe-Node braucht einen eigenen. Den Pfad festlegen, bevor sich Geräte anmelden: Ein
+      Gerät, das sich unter einem anderen Pfad angemeldet hat, behält seine Anmeldung, aber seine
+      App auf dem Home-Bildschirm und das Antippen seiner Benachrichtigungen führen zur alten
+      Adresse.</dd>
+    <dt>App-Titel <span class="property-type">string</span></dt>
+    <dd>Titel der Seite. Geräte schlagen ihn als Namen vor, wenn die Seite zum Home-Bildschirm
+      hinzugefügt wird; dort lässt er sich noch ändern. Home-Bildschirme kürzen lange Namen: Bis
+      zu etwa 12 Zeichen erscheinen meist vollständig. Eine App auf dem Home-Bildschirm behält
+      den Namen, mit dem sie hinzugefügt wurde.</dd>
+    <dt>Sprache <span class="property-type">string</span></dt>
+    <dd>Sprache der Texte auf der Seite, Englisch oder Deutsch, für alle Geräte gleich.</dd>
+    <dt class="optional">Code <span class="property-type">string</span></dt>
+    <dd>Anmeldecode, mindestens 8 Zeichen. Ist er gesetzt, muss ein neues Gerät ihn auf der Seite
+      eingeben, bevor es sich anmelden kann. Schon angemeldete Geräte funktionieren weiter, auch
+      nach einer Änderung des Codes. Zehn falsche Codes innerhalb von zehn Minuten halten die
+      Anmeldung neuer Geräte für bis zu zehn Minuten an; der Status des Nodes zeigt das.
+      <b>Erzeugen</b> schlägt einen zufälligen Code vor. Der Code wird als Node-RED-Credential
+      gespeichert.</dd>
+    <dt>Neue pro Stunde <span class="property-type">number</span></dt>
+    <dd>So viele neue Geräte dürfen sich pro Stunde anmelden. Voreinstellung 10, <code>0</code>
+      schaltet die Grenze ab. Schon angemeldete Geräte zählen nicht mit.</dd>
+  </dl>
+
+  <h3>Ausgangsdaten</h3>
+  <dl class="message-properties">
+    <dt>topic <span class="property-type">string</span></dt>
+    <dd><code>subscribed</code> (neues Gerät), <code>updated</code> (ein bekanntes Gerät hat die
+      Seite geöffnet oder seine Anmeldung erneuert) oder <code>unsubscribed</code>.</dd>
+    <dt>payload <span class="property-type">object</span></dt>
+    <dd><code>name</code> (Gerätename, falls vorhanden), <code>endpointHost</code> und
+      <code>id</code>, die das Gerät den Nodes <i>web push send</i> und <i>web push devices</i>
+      gegenüber benennt.</dd>
+    <dt>subscription <span class="property-type">object</span></dt>
+    <dd>Die Anmeldung, wie sie gespeichert ist, oder wie sie vor <code>unsubscribed</code>
+      gespeichert war, für Flows, die eine eigene Liste führen.</dd>
+    <dt class="optional">replaces <span class="property-type">string</span></dt>
+    <dd>Nur bei <code>updated</code>, wenn das Gerät mit einer neuen Anmeldung kam: der Endpunkt
+      der Anmeldung, die diese ersetzt.</dd>
+  </dl>
+  <p><b><code>updated</code> kommt oft.</b> Ein angemeldetes Gerät bestätigt seine Anmeldung bei
+    jedem Öffnen der Seite, und jedes Mal sendet der Node <code>updated</code>, auch wenn sich
+    nichts geändert hat. Ein Flow, den nur neue Geräte interessieren, lässt nur Nachrichten mit
+    dem Topic <code>subscribed</code> durch, zum Beispiel mit einem Switch-Node.</p>
+
+  <h3>Details</h3>
+  <p><b>Adresse.</b> Browser bieten Benachrichtigungen nur auf Seiten an, die über HTTPS geladen
+    wurden (oder von <code>localhost</code>). Node-RED selbst darf HTTP sprechen, wenn ein Reverse
+    Proxy oder ein Tunnel davor für HTTPS sorgt. Mit <code>httpNodeRoot: false</code> in der
+    Einstellungsdatei liefert Node-RED keine HTTP-Nodes aus und auch diese Seite nicht.</p>
+  <p><b>iPhone und iPad</b> (ab iOS 16.4): die Seite in Safari öffnen, mit
+    <i>Teilen → Zum Home-Bildschirm</i> hinzufügen und die Benachrichtigungen in der App vom
+    Home-Bildschirm aus einschalten.</p>
+  <p><b>Status.</b> Grün: wie viele Geräte angemeldet und wie viele gesperrt sind, zum Beispiel
+    <code>3 subscribed, 1 blocked</code>. <code>code required</code> am Ende sagt, dass neue
+    Geräte den Anmeldecode brauchen.<br>
+    Gelb, <code>registration paused: wrong codes</code>: Nach zehn falschen Codes können sich neue
+    Geräte bis zu zehn Minuten lang nicht anmelden. Angemeldete Geräte sind nicht betroffen.<br>
+    Rot, <code>missing config</code>, <code>invalid config</code>, <code>invalid path</code> oder
+    <code>registration code too short</code>: Die Seite wird nicht ausgeliefert und antwortet mit
+    <code>404</code>, bis die Einstellung berichtigt und übernommen ist (deploy). Bei
+    <code>invalid config</code> nennt das Node-RED-Log, was am Subject oder an den Schlüsseln des
+    Konfigurations-Nodes nicht stimmt.<br>
+    Rot, <code>store error</code>: Die Datei mit den Anmeldungen ließ sich nicht lesen oder
+    schreiben. Das Node-RED-Log nennt die Ursache, und der Node arbeitet ohne Übernahme (deploy)
+    wieder, sobald die Ursache behoben ist.</p>
+  <p><b>Geräte.</b> Die Geräteliste im Konfigurations-Node zeigt, wer sich angemeldet hat. Dort
+    lassen sich Geräte umbenennen, testen, sperren und entfernen. Einem gesperrten Gerät sagt die
+    Seite, dass es gesperrt ist, und für seine Besuche wird keine Nachricht gesendet.</p>
+  <p><b>Neue VAPID-Schlüssel.</b> Nach der Übernahme neuer Schlüssel meldet sich ein Gerät von
+    selbst neu an, wenn es die Seite das nächste Mal öffnet, und behält Eintrag und Namen.
+    Verlangt der Browser dafür ein Antippen, sagt die Seite das.</p>
+  <p><b>Symbol.</b> Die App hat ein eigenes Symbol, eine weiße Glocke auf Rot, für den
+    Home-Bildschirm und den Browser-Tab. Eine App auf dem Home-Bildschirm, die mit einer Version
+    vor 0.4.0 hinzugefügt wurde, behält ihr Symbol, bis sie entfernt und neu hinzugefügt wird.</p>
+</script>

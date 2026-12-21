@@ -1,0 +1,86 @@
+{
+  "web-push-config": {
+    "label": {
+      "subject": "Subject",
+      "publicKey": "Public key",
+      "privateKey": "Private key",
+      "generate": "Generate VAPID keys",
+      "maxSubscriptions": "Max. subscriptions",
+      "endpoints": "Endpoints",
+      "allowAnyEndpoint": "Allow push services other than the known browser services",
+      "devices": "Devices"
+    },
+    "placeholder": {
+      "subject": "mailto:your-address@example.com"
+    },
+    "hint": {
+      "subject": "Contact for the push services: your own <code>mailto:</code> address or an <code>https:</code> URL of yours.",
+      "keys": "Generate the keys once, then deploy. Subscribed devices are bound to this key pair, so keep it when you restore or move Node-RED.",
+      "maxSubscriptions": "New devices are refused once this many are subscribed. Blocked devices count as well.",
+      "endpoints": "Leave this off unless you run a push service of your own. With it, a crafted subscription can make Node-RED send requests to any host, also inside your own network.",
+      "devices": "What you do in this list takes effect at once, without a deploy, also when you cancel this dialog."
+    },
+    "keys": {
+      "generated": "New key pair generated. Deploy to store it. A device that subscribed with another key gets nothing until it has opened the subscription page again.",
+      "failed": "Key generation failed.",
+      "replaceQuestion": "Replace the existing VAPID keys?",
+      "replaceEffect": "After the next deploy no device gets notifications until it has opened the subscription page again. It then renews its subscription by itself and keeps its name.",
+      "replace": "Replace keys",
+      "cancel": "Cancel"
+    },
+    "devices": {
+      "reload": "Load the list again",
+      "loading": "Loading ...",
+      "notDeployed": "Deploy this config node to see the devices that subscribed with it.",
+      "noPermission": "You do not have the permission to see the devices.",
+      "loadFailed": "The devices could not be loaded: __error__.",
+      "none": "No device has subscribed yet.",
+      "summary": "__number__ of at most __max__",
+      "summaryBlocked": "__number__ of at most __max__, __blocked__ blocked",
+      "noName": "no name",
+      "blocked": "blocked",
+      "registered": "Registered __time__",
+      "registeredUnknown": "Registered at an unknown time",
+      "opened": "__registered__, last opened __time__",
+      "accepted": "Last notification accepted by the push service __time__",
+      "neverAccepted": "No notification accepted by the push service yet",
+      "failedOnce": "The last notification failed __time__: __error__",
+      "failedOften": "The last __number__ notifications failed, most recently __time__: __error__",
+      "unknownError": "unknown error",
+      "named": "\"__name__\" (__host__)",
+      "unnamed": "without a name (__host__)",
+      "rename": "Rename",
+      "namePlaceholder": "Device name",
+      "save": "Save",
+      "cancel": "Cancel",
+      "renamed": "Renamed.",
+      "nameRemoved": "The name was removed.",
+      "test": "Send test",
+      "testAccepted": "Test notification accepted by __host__ (HTTP __status__). The device should show it shortly.",
+      "testFailed": "Test notification for __device__ failed: __error__.",
+      "testFailedRemoved": "Test notification for __device__ failed: __error__. The push service reports the subscription as gone, so the device was removed.",
+      "testBlocked": "Nothing is sent to a blocked device",
+      "block": "Block",
+      "unblock": "Unblock",
+      "nowBlocked": "Blocked: nothing is sent to this device.",
+      "nowUnblocked": "Unblocked: the device gets notifications again.",
+      "remove": "Remove",
+      "removeQuestion": "Remove the device __device__?",
+      "removeEffect": "It gets no more notifications. When it opens the subscription page again, it is asked for the registration code, or it subscribes again at once if no code is set. To keep a device out, block it instead.",
+      "removeConfirm": "Remove device",
+      "removed": "The device __device__ was removed.",
+      "readOnly": "You do not have the permission to change devices",
+      "gone": "That device is no longer in the list.",
+      "actionFailed": "That did not work: __error__."
+    },
+    "error": {
+      "noPermission": "you do not have the permission for this",
+      "noAnswer": "no answer from Node-RED",
+      "http": "HTTP __status__",
+      "invalidConfig": "the subject or the keys of this config node are not valid",
+      "deviceBlocked": "the device is blocked",
+      "storeRead": "the file with the subscriptions could not be read, see the Node-RED log",
+      "storeWrite": "the file with the subscriptions could not be written, see the Node-RED log"
+    }
+  }
+}

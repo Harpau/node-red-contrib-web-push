@@ -122,9 +122,11 @@ function flowUnderTest() {
  * Starts Node-RED with one config node, one subscribe node on "/push" and
  * the nodes of flowUnderTest().
  * `extraSettings` is JavaScript source that is placed into settings.js.
+ * `httpNodeRoot` is the path below which Node-RED serves its HTTP nodes, such
+ * as "/api". Without it they are served at the root, like the editor.
  * `storeFile` is the content of a store file that exists before the start.
  */
-async function startNodeRed({ redJs, extraSettings = "", code, maxNewPerHour = 10, maxSubscriptions = 20, storeFile }) {
+async function startNodeRed({ redJs, extraSettings = "", httpNodeRoot = "", code, maxNewPerHour = 10, maxSubscriptions = 20, storeFile }) {
   const userDir = fs.mkdtempSync(path.join(os.tmpdir(), "web-push-node-red-"));
   const storePath = path.join(userDir, "web-push", "cfg1.json");
   if (storeFile !== undefined) {
@@ -178,7 +180,8 @@ async function startNodeRed({ redJs, extraSettings = "", code, maxNewPerHour = 1
     credentials.sub1 = { code };
   }
   fs.writeFileSync(path.join(userDir, "flows_cred.json"), JSON.stringify(credentials));
-  fs.writeFileSync(path.join(userDir, "settings.js"), settingsFile({ port, extraSettings }));
+  const rootSetting = httpNodeRoot ? `httpNodeRoot: ${JSON.stringify(httpNodeRoot)},\n  ` : "";
+  fs.writeFileSync(path.join(userDir, "settings.js"), settingsFile({ port, extraSettings: `${rootSetting}${extraSettings}` }));
 
   let output = "";
   const child = spawn(process.execPath, [redJs, "--userDir", userDir, "--settings", path.join(userDir, "settings.js")], {
@@ -207,7 +210,7 @@ async function startNodeRed({ redJs, extraSettings = "", code, maxNewPerHour = 1
       throw new Error(`Node-RED exited during start:\n${output}`);
     }
     try {
-      const page = await request(port, { path: "/push/" });
+      const page = await request(port, { path: `${httpNodeRoot}/push/` });
       if (page.status !== 404) {
         break;
       }

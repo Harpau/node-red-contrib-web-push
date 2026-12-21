@@ -427,3 +427,76 @@ test("real Node-RED: a store file that is no store is set aside", { skip, timeou
   assert.match(output, /\[warn\] .*subscription store cfg1\.json was not readable as a store and was moved to cfg1\.json\.broken-\d{8}T\d{9}Z; /);
   assert.equal(output.includes("cut-off"), false);
 });
+
+test("real Node-RED: the editor gets the texts and the help of the nodes in its language", { skip, timeout: 120_000 }, async (t) => {
+  const instance = await startNodeRed({ redJs });
+  t.after(() => instance.stop());
+
+  // Node-RED names the namespace of a catalog after the package and the node
+  // set, and finds the files by the name of the node file: both have to fit.
+  const packageName = "@compeso/node-red-contrib-web-push";
+  const sets = [
+    { type: "web-push config", file: "web-push-config" },
+    { type: "web-push subscribe", file: "web-push-subscribe" },
+    { type: "web-push send", file: "web-push-send" },
+    { type: "web-push devices", file: "web-push-devices" },
+  ];
+  const localeFile = (language, file) => fs.readFileSync(path.join(__dirname, "..", "..", "nodes", "locales", language, file), "utf8");
+
+  // The editor asks for the catalogs with the language in the address.
+  for (const [asked, served] of [["de", "de"], ["de-DE", "de"], ["en-US", "en-US"]]) {
+    const answer = await instance.request({ path: `/nodes/messages?lng=${asked}`, headers: { Accept: "application/json" } });
+    assert.equal(answer.status, 200, asked);
+    const catalogs = answer.json();
+    for (const set of sets) {
+      assert.deepEqual(catalogs[`${packageName}/${set.type}`], JSON.parse(localeFile(served, `${set.file}.json`)), `${asked}: ${set.type}`);
+    }
+  }
+
+  // It asks for the node files, which carry the help, with the language in a
+  // header. A language without files of its own gets the English help.
+  for (const [asked, served] of [["de", "de"], ["de-DE", "de"], ["en-US", "en-US"], ["fr", "en-US"]]) {
+    const answer = await instance.request({ path: "/nodes", headers: { Accept: "text/html", "Accept-Language": asked } });
+    assert.equal(answer.status, 200, asked);
+    for (const set of sets) {
+      assert.ok(answer.text.includes(`data-template-name="${set.type}"`), `${asked}: dialog of ${set.type}`);
+      assert.equal(answer.text.split(`data-help-name="${set.type}"`).length - 1, 1, `${asked}: one help for ${set.type}`);
+      assert.ok(answer.text.includes(localeFile(served, `${set.file}.html`).trim()), `${asked}: help of ${set.type}`);
+    }
+  }
+
+  assert.doesNotMatch(instance.output(), /\[error\]/);
+});
+
+test("real Node-RED: the app is served below httpNodeRoot, at the address that the dialog shows", { skip, timeout: 120_000 }, async (t) => {
+  const instance = await startNodeRed({ redJs, httpNodeRoot: "/api" });
+  t.after(() => instance.stop());
+
+  for (const route of GET_ROUTES) {
+    assert.equal((await instance.request({ path: `/api${route}` })).status, 200, route);
+    assert.equal((await instance.request({ path: route })).status, 404, route);
+  }
+  // The page names its files without a path, so they are found below any root.
+  const page = (await instance.request({ path: "/api/push/" })).text;
+  assert.match(page, /<link rel="manifest" href="manifest\.webmanifest"/);
+  assert.match(page, /<script src="app\.js"/);
+  const manifest = JSON.parse((await instance.request({ path: "/api/push/manifest.webmanifest" })).text);
+  assert.equal(manifest.start_url, "./");
+  assert.equal(manifest.scope, "./");
+
+  const subscription = createSubscription();
+  const added = await instance.request({
+    method: "POST",
+    path: "/api/push/subscribe",
+    headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" },
+    body: JSON.stringify({ subscription, appUrl: `http://127.0.0.1:${instance.port}/api/push/` }),
+  });
+  assert.equal(added.status, 201);
+  assert.deepEqual(instance.stored().map(({ endpoint }) => endpoint), [subscription.endpoint]);
+
+  // The dialog of the subscribe node shows "https://<address>" + this setting
+  // of the editor + the path of the node + "/".
+  const settings = (await instance.request({ path: "/settings", headers: { Accept: "application/json" } })).json();
+  assert.equal(`${settings.httpNodeRoot.replace(/\/+$/, "")}/push/`, "/api/push/");
+  assert.doesNotMatch(instance.output(), /\[error\]/);
+});

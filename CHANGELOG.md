@@ -1,6 +1,56 @@
 # Changelog
 
-## 0.5.1 (unreleased)
+## 0.6.0 (2026-12-20, not published to npm)
+
+Texts and help: the editor shows the nodes in German and English, every
+setting is explained where it is set, and the help and the README answer what
+they left open. Flows, devices, keys and stored data are not affected, and the
+texts that a flow can evaluate did not change.
+
+### Added
+
+- German and English for the editor: the four dialogs, the device list with
+  its messages and questions, the labels of the outputs and the help. The
+  editor chooses as it does for Node-RED itself: the language of the browser,
+  or **User Settings → View → Language**. Every other language gets English.
+  - Status texts, `msg.webPush`, error texts and log lines are English in
+    every language, because flows evaluate them. Palette labels, node names
+    and terms of the protocol such as Subject, Tag, TTL, Urgency and Topic are
+    not translated either. README lists the German names of the fields.
+- Every field of the four dialogs has a short explanation below it.
+- `web-push subscribe`: the dialog shows below **Path** where devices find
+  the page, with the `httpNodeRoot` of this Node-RED, and warns as long as no
+  registration code is set.
+- The help of all four nodes is rewritten. New in it:
+  - `web-push send`: every setting, the difference between **Tag** (replaces
+    a notification that a device shows) and **Topic** (replaces a message that
+    waits at the push service), all fields of `msg.webPush.results` including
+    `expired`, what the texts in `error` mean, what iPhone, iPad and Safari
+    do not show, and the status texts.
+  - `web-push subscribe`: how to protect the page, at the top; the full
+    address with `httpNodeRoot`; every status text; and that each visit of a
+    subscribed device sends `updated`.
+  - `web-push config`: keeping and backing up the key pair, pasting keys that
+    exist already, the risk of the **Endpoints** option, and where the file
+    with the subscriptions is and what happens to it.
+- README: new sections **Languages**, **Behind a reverse proxy or a tunnel**
+  (with examples for nginx and a Cloudflare tunnel), **Backup and moving** and
+  **Troubleshooting** (the answers 401, 403, 404, 410, 413 and 429 of the push
+  services, the messages of the page, and what goes wrong on iPhones).
+
+### Changed
+
+- The config node is called `web push config` in the title of its dialog and
+  in the help, like the other nodes. Its type is still `web-push config`.
+- The device list words the answers of the server that it expects itself, in
+  the language of the editor. For a config node with an invalid subject or
+  key pair it now says so instead of `web-push config is invalid`.
+- The **Subject** field no longer suggests `mailto:admin@example.com`, and the
+  example flow comes without a subject: the placeholder and the quick start
+  ask for your own address. A config node without a subject stays invalid
+  until one is entered.
+
+## 0.5.1 (2026-12-20, not published to npm)
 
 ### Fixed
 

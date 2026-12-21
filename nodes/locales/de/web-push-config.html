@@ -1,0 +1,97 @@
+<script type="text/html" data-help-name="web-push config">
+  <p>Enthält, was die <i>web push</i>-Nodes gemeinsam nutzen: die VAPID-Schlüssel, mit denen sich
+    dieses Node-RED bei den Push-Diensten ausweist, und die Liste der angemeldeten Geräte.</p>
+
+  <h3>Eigenschaften</h3>
+  <dl class="message-properties">
+    <dt>Subject <span class="property-type">string</span></dt>
+    <dd>Kontakt für die Push-Dienste: die eigene <code>mailto:</code>-Adresse oder eine eigene
+      <code>https:</code>-Adresse. Sie geht mit jeder Benachrichtigung mit, damit ein Push-Dienst
+      den Absender erreichen kann, wenn etwas nicht stimmt. <code>https://localhost</code> nicht
+      verwenden, Apple lehnt es ab.</dd>
+    <dt>Öffentlicher Schlüssel <span class="property-type">string</span></dt>
+    <dt>Privater Schlüssel <span class="property-type">string</span></dt>
+    <dd>Das VAPID-Schlüsselpaar in base64url: 87 Zeichen für den öffentlichen Schlüssel, 43 für
+      den privaten. <b>VAPID-Schlüssel erzeugen</b> erstellt ein neues Paar, die Übernahme
+      (deploy) speichert es. Der private Schlüssel wird als Node-RED-Credential gespeichert, und
+      der Editor zeigt ihn nicht wieder an.<br>
+      Vorhandene Schlüssel lassen sich stattdessen in die beiden Felder einfügen: das Paar eines
+      anderen Node-RED oder eines, das mit dem Kommandozeilenwerkzeug der Bibliothek
+      <code>web-push</code> erzeugt wurde; die README dieses Pakets zeigt den Befehl. Beide
+      Schlüssel müssen aus demselben Paar stammen, sonst zeigen die Nodes
+      <code>invalid config</code>, und das Node-RED-Log nennt den Grund.</dd>
+    <dt>Max. Geräte <span class="property-type">number</span></dt>
+    <dd>So viele Geräte dürfen höchstens angemeldet sein. Voreinstellung 20. Ist die Grenze
+      erreicht, werden neue Geräte abgewiesen; schon angemeldete funktionieren weiter. Gesperrte
+      Geräte zählen mit. Der Wert sollte nah an der erwarteten Zahl von Geräten liegen: Erreichen
+      Fremde doch einmal die Anmeldeseite, hindert diese Grenze sie daran, die Liste zu
+      füllen.</dd>
+    <dt>Endpunkte <span class="property-type">boolean</span></dt>
+    <dd>Eine Anmeldung nennt die Adresse eines Push-Dienstes, und Node-RED sendet jede
+      Benachrichtigung für dieses Gerät an diese Adresse. Ohne diese Option werden nur die
+      Push-Dienste von Chrome/Android, Firefox, Safari/Apple und Edge/Windows angenommen. Mit ihr
+      wird jede HTTPS-Adresse angenommen: Wer sich anmelden kann, kann Node-RED dann Anfragen an
+      Rechner seiner Wahl senden lassen, auch an Rechner im eigenen Netz. Nur einschalten, wenn
+      ein eigener Push-Dienst betrieben wird und nur vertrauenswürdige Personen die Anmeldeseite
+      erreichen.</dd>
+  </dl>
+
+  <h3>Das Schlüsselpaar aufbewahren</h3>
+  <p>Browser binden jede Anmeldung an den öffentlichen Schlüssel. Mit einem anderen Paar erhält
+    kein Gerät mehr Benachrichtigungen, bis es die Anmeldeseite wieder geöffnet hat (siehe
+    <b>Geräte</b>). Deshalb fragt der Knopf nach, bevor er vorhandene Schlüssel ersetzt.</p>
+  <p>Eine Sicherung von Node-RED enthält das Paar: Der öffentliche Schlüssel steht in der
+    Flow-Datei, der private in der Datei mit den Credentials (meist
+    <code>flows_cred.json</code>). Diese Datei ist mit dem <code>credentialSecret</code> der
+    Einstellungsdatei verschlüsselt oder, ohne diese Einstellung, mit einem Schlüssel in
+    <code>.config.runtime.json</code>. Die Sicherung braucht also auch diesen. Ein exportierter
+    Flow enthält nur den öffentlichen Schlüssel. Für eine Kopie außerhalb von Node-RED das Paar
+    mit dem Kommandozeilenwerkzeug erzeugen, sicher verwahren und einfügen.</p>
+
+  <h3>Geräte</h3>
+  <p>Die Liste zeigt die Geräte, die sich mit diesem Konfigurations-Node angemeldet haben, sobald
+    er übernommen ist (deploy): den Namen, den sich ein Gerät gegeben hat, seinen Push-Dienst,
+    wann es sich angemeldet und die Anmeldeseite zuletzt geöffnet hat und wann ein Push-Dienst
+    zuletzt eine Benachrichtigung für es angenommen hat. Sind die letzten Benachrichtigungen
+    fehlgeschlagen, nennt die Liste ihre Zahl und den Grund.</p>
+  <dl class="message-properties">
+    <dt>Umbenennen</dt>
+    <dd>Gibt dem Gerät einen anderen Namen oder keinen. Der Name bleibt, wenn das Gerät die Seite
+      wieder öffnet.</dd>
+    <dt>Test senden</dt>
+    <dd>Sendet eine Testnachricht nur an dieses Gerät und zeigt die Antwort seines Push-Dienstes.
+      Eine angenommene Benachrichtigung ist noch keine angezeigte: Der Push-Dienst stellt sie zu,
+      sobald er das Gerät erreicht.</dd>
+    <dt>Sperren / Entsperren</dt>
+    <dd>An ein gesperrtes Gerät wird nichts gesendet, und es bleibt in der Liste. Es kann die
+      Sperre weder durch Öffnen der Seite noch durch Abmelden aufheben; die Seite sagt ihm, dass
+      es gesperrt ist.</dd>
+    <dt>Entfernen</dt>
+    <dd>Löscht das Gerät. Öffnet es die Seite wieder, wird es nach dem Anmeldecode gefragt, oder
+      es meldet sich sofort wieder an, wenn kein Code gesetzt ist.</dd>
+  </dl>
+  <p>Was in der Liste geschieht, gilt sofort und braucht keine Übernahme (deploy), auch wenn der
+    Dialog abgebrochen wird. Alles andere im Dialog gilt ab der nächsten Übernahme.</p>
+  <p>Eine Sperre hält eine Anmeldung auf. Wer den Anmeldecode kennt, kann sich als neues Gerät
+    wieder anmelden. Soll jemand draußen bleiben, deshalb auch den Code ändern.</p>
+  <p>Nach der Übernahme neuer VAPID-Schlüssel schlagen die alten Anmeldungen fehl, mit einer
+    Antwort wie <code>push service answered HTTP 403</code>. Jedes Gerät behebt das von selbst,
+    wenn es die Anmeldeseite das nächste Mal öffnet: Es meldet sich mit dem neuen Schlüssel neu an
+    und behält Eintrag und Namen.</p>
+
+  <h3>Details</h3>
+  <p><b>Die Datei mit den Anmeldungen.</b> Die Geräte stehen im Benutzerverzeichnis von
+    Node-RED, im Ordner <code>web-push</code>, in einer Datei, die nach der ID dieses
+    Konfigurations-Nodes benannt ist: <code>&lt;config-id&gt;.json</code>. Die Datei enthält die
+    Adresse und die Schlüssel jedes Geräts. Zusammen mit dem privaten Schlüssel genügt das, um
+    diesen Geräten Benachrichtigungen zu senden. Die Datei deshalb so sicher verwahren wie die
+    Datei mit den Credentials, und sie in Sicherungen aufnehmen.</p>
+  <p>Die Datei gehört nicht zum Flow. Ein exportierter oder kopierter Flow enthält keine Geräte,
+    ein Konfigurations-Node mit anderer ID beginnt mit leerer Liste, und das Löschen des
+    Konfigurations-Nodes lässt die Datei liegen.</p>
+  <p>Lässt sich die Datei nicht als Liste von Anmeldungen lesen, wird sie in
+    <code>&lt;config-id&gt;.json.broken-&lt;time&gt;</code> umbenannt, eine Warnung steht im Log,
+    und die Liste beginnt leer. Die Geräte müssen sich dann neu anmelden.</p>
+  <p><b>Berechtigungen.</b> Mit <code>adminAuth</code> braucht die Liste die Berechtigung
+    <code>web-push.read</code> und ihre Knöpfe <code>web-push.write</code>.</p>
+</script>

@@ -1,0 +1,88 @@
+<script type="text/html" data-help-name="web-push config">
+  <p>Holds what the <i>web push</i> nodes share: the VAPID keys that identify this Node-RED to the
+    push services, and the list of the devices that subscribed.</p>
+
+  <h3>Properties</h3>
+  <dl class="message-properties">
+    <dt>Subject <span class="property-type">string</span></dt>
+    <dd>Contact for the push services: your own <code>mailto:</code> address or an
+      <code>https:</code> URL of yours. It is sent along with every notification, so that a push
+      service can reach the sender when something is wrong. Do not use
+      <code>https://localhost</code>; Apple rejects it.</dd>
+    <dt>Public key <span class="property-type">string</span></dt>
+    <dt>Private key <span class="property-type">string</span></dt>
+    <dd>The VAPID key pair in base64url: 87 characters for the public key, 43 for the private one.
+      <b>Generate VAPID keys</b> makes a new pair; deploy to store it. The private key is stored
+      as a Node-RED credential, and the editor does not show it again.<br>
+      Keys that exist already can be pasted into the two fields instead: the pair of another
+      Node-RED, or one made with the command line tool of the <code>web-push</code> library; the
+      README of this package shows the command. Both keys have to come from the same pair;
+      otherwise the nodes show <code>invalid config</code> and the Node-RED log names the
+      reason.</dd>
+    <dt>Max. subscriptions <span class="property-type">number</span></dt>
+    <dd>How many devices may be subscribed at most. Default 20. Once the limit is reached, new
+      devices are refused; devices that are already subscribed keep working. Blocked devices
+      count as well. Set it close to the number of devices you expect: if strangers ever reach
+      the subscription page, this is what stops them from filling the list.</dd>
+    <dt>Endpoints <span class="property-type">boolean</span></dt>
+    <dd>A subscription names the address of a push service, and Node-RED sends every notification
+      for that device to this address. By default only the push services of Chrome/Android,
+      Firefox, Safari/Apple and Edge/Windows are accepted. With this option any HTTPS address is
+      accepted: whoever can subscribe can then make Node-RED send requests to hosts of their
+      choice, also to hosts inside your own network. Leave it off unless you run a push service
+      of your own and only trusted people reach the subscription page.</dd>
+  </dl>
+
+  <h3>Keep the key pair</h3>
+  <p>Browsers bind every subscription to the public key. With another pair no device gets
+    notifications until it has opened the subscription page again (see <b>Devices</b>), which is
+    why the button asks before it replaces keys that are already there.</p>
+  <p>A backup of Node-RED holds the pair: the public key is in the flow file, the private key in
+    the credentials file (usually <code>flows_cred.json</code>). That file is encrypted with the
+    <code>credentialSecret</code> of the settings file or, without that setting, with a key in
+    <code>.config.runtime.json</code>, so the backup needs that as well. An exported flow carries
+    the public key only. For a copy outside of Node-RED, make the pair with the command line
+    tool, keep it in a safe place and paste it.</p>
+
+  <h3>Devices</h3>
+  <p>The list shows the devices that subscribed with this config node, once it is deployed: the name
+    a device gave itself, its push service, when it registered and last opened the subscription page,
+    and when a push service last accepted a notification for it. If the last notifications failed,
+    the list says how many and why.</p>
+  <dl class="message-properties">
+    <dt>Rename</dt>
+    <dd>Gives the device another name, or none. The name stays when the device opens the page again.</dd>
+    <dt>Send test</dt>
+    <dd>Sends a test notification to this device only and shows the answer of its push service.
+      An accepted notification is not yet a shown one: the push service delivers it when it reaches
+      the device.</dd>
+    <dt>Block / Unblock</dt>
+    <dd>Nothing is sent to a blocked device, and it stays in the list. It cannot lift the block by
+      opening the page or by unsubscribing; the page tells it that it is blocked.</dd>
+    <dt>Remove</dt>
+    <dd>Deletes the device. When it opens the page again, it is asked for the registration code, or
+      it subscribes again at once if no code is set.</dd>
+  </dl>
+  <p>What you do in the list takes effect at once and needs no deploy, also when the dialog is
+    cancelled. Everything else in the dialog takes effect with the next deploy.</p>
+  <p>Blocking stops one subscription. Whoever knows the registration code can subscribe again as a
+    new device, so change the code as well if somebody has to stay out.</p>
+  <p>After new VAPID keys were deployed, the old subscriptions fail with an answer such as
+    <code>push service answered HTTP 403</code>. Each device repairs that by itself the next time it
+    opens the subscription page: it subscribes again with the new key and keeps its entry and name.</p>
+
+  <h3>Details</h3>
+  <p><b>The file with the subscriptions.</b> The devices are stored in the Node-RED user
+    directory, in the folder <code>web-push</code>, in a file named after the id of this config
+    node: <code>&lt;config-id&gt;.json</code>. The file holds the address and the keys of every
+    device. Together with the private key that is all it takes to send notifications to them, so
+    keep the file as safe as the credentials file, and include it in backups.</p>
+  <p>The file is not part of the flow. An exported or copied flow carries no devices, a config node
+    with another id starts with an empty list, and deleting the config node leaves the file where
+    it is.</p>
+  <p>If the file cannot be read as a subscription store, it is renamed to
+    <code>&lt;config-id&gt;.json.broken-&lt;time&gt;</code>, a warning is logged and the store starts
+    empty. The devices then have to subscribe again.</p>
+  <p><b>Permissions.</b> With <code>adminAuth</code> the list needs the permission
+    <code>web-push.read</code> and its buttons <code>web-push.write</code>.</p>
+</script>

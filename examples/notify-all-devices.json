@@ -4,13 +4,13 @@
     "type": "tab",
     "label": "Web Push example",
     "disabled": false,
-    "info": "1. Open the web push config node, set the subject and click Generate VAPID keys.\n2. Open the web push subscribe node and generate a registration code, unless only trusted devices can reach Node-RED. Deploy.\n3. Open https://<your-node-red>/web-push/ on each device, enter the code and enable notifications. On iPhone add the page to the home screen first.\n4. Click the inject node \"Washing machine done\". Every device gets the notification.\n5. Open the web push config node again. Its Devices list shows who subscribed. Rename one device to \"Kitchen tablet\" and click the inject node \"Dinner is ready\". Only that device gets the notification.\n6. Click the inject node \"List devices\" and look at the debug sidebar."
+    "info": "1. Open the web push config node, enter your own contact as the subject (mailto: followed by your mail address) and click Generate VAPID keys.\n2. Open the web push subscribe node and generate a registration code, unless only trusted devices can reach Node-RED. Deploy.\n3. Open https://<your-node-red>/web-push/ on each device, enter the code and enable notifications. On iPhone add the page to the home screen first.\n4. Click the inject node \"Washing machine done\". Every device gets the notification.\n5. Open the web push config node again. Its Devices list shows who subscribed. Rename one device to \"Kitchen tablet\" and click the inject node \"Dinner is ready\". Only that device gets the notification.\n6. Click the inject node \"List devices\" and look at the debug sidebar."
   },
   {
     "id": "a1f0c2d3e4b5a602",
     "type": "web-push config",
     "name": "Home",
-    "subject": "mailto:admin@example.com",
+    "subject": "",
     "publicKey": "",
     "maxSubscriptions": 20,
     "allowAnyEndpoint": false

@@ -1,0 +1,29 @@
+{
+  "web-push-subscribe": {
+    "label": {
+      "config": "Config",
+      "path": "Path",
+      "title": "App title",
+      "language": "Language",
+      "code": "Reg. code",
+      "generate": "Generate",
+      "maxNewPerHour": "New per hour"
+    },
+    "placeholder": {
+      "code": "none"
+    },
+    "hint": {
+      "path": "Devices open the page over HTTPS at:",
+      "host": "Node-RED address",
+      "title": "Title of the page and the name a device suggests for the home screen.",
+      "language": "Language of the texts on the page.",
+      "code": "New devices have to enter this code on the page. Devices that are already subscribed keep working, also after the code was changed.",
+      "codeOpen": "Without a registration code anyone who can open the page can subscribe, and then gets every notification that is sent to all devices.",
+      "codeShort": "The registration code needs at least 8 characters.",
+      "maxNewPerHour": "How many new devices may subscribe per hour. <code>0</code> means no limit."
+    },
+    "output": {
+      "events": "subscription events"
+    }
+  }
+}

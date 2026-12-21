@@ -11,8 +11,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-    # Hebt die Untergrenze in package.json mit an (wie bei 1.0.1 und 1.0.2),
-    # statt den Bereich nur zu erweitern.
+    # Hebt die Untergrenze in package.json mit an, statt den Bereich nur zu
+    # erweitern.
     versioning-strategy: increase
     commit-message:
       prefix: "chore"

@@ -1,0 +1,173 @@
+<script type="text/html" data-help-name="web-push send">
+  <p>Sendet für jede eingehende Nachricht eine Web-Push-Benachrichtigung: an alle Geräte eines
+    Konfigurations-Nodes, an Geräte mit bestimmten Namen oder an Anmeldungen, die der Flow selbst
+    verwaltet.</p>
+
+  <h3>Eigenschaften</h3>
+  <dl class="message-properties">
+    <dt>Senden an <span class="property-type">string</span></dt>
+    <dd><b>Alle Geräte</b>: jedes Gerät des Konfigurations-Nodes, das nicht gesperrt ist.<br>
+      <b>Geräte per Name</b>: nur die Geräte, die in <b>Geräte</b> oder in <code>msg.devices</code>
+      genannt sind.<br>
+      <b>msg.subscription</b>: Anmeldungen, die der Flow selbst verwaltet.</dd>
+    <dt>Geräte <span class="property-type">string</span></dt>
+    <dd>Nur bei <b>Geräte per Name</b>: Gerätenamen oder Geräte-IDs, durch Kommas getrennt. Groß-
+      und Kleinschreibung spielt bei Namen keine Rolle. Mehrere Geräte dürfen denselben Namen
+      tragen, dann erhalten alle die Benachrichtigung. Die Geräteliste des Konfigurations-Nodes
+      zeigt die Namen. Ein Text in der Form einer Geräte-ID gilt immer als ID.</dd>
+    <dt>Titel <span class="property-type">string</span></dt>
+    <dd>Titel der Benachrichtigung, wenn <code>msg.payload.title</code> keinen setzt. Eine
+      Benachrichtigung ohne Titel wird nicht gesendet.</dd>
+    <dt>Klick-URL <span class="property-type">string</span></dt>
+    <dd>Adresse, die ein Antippen der Benachrichtigung öffnet, wenn <code>msg.payload.url</code>
+      keine andere nennt. Sie muss eine vollständige Adresse sein (<code>https://...</code>), die
+      das Gerät erreichen kann. Bleibt das Feld leer, öffnet das Antippen die Anmeldeseite.</dd>
+    <dt>Icon-URL <span class="property-type">string</span></dt>
+    <dd>Vollständige Adresse eines kleinen Bildes, das neben dem Text erscheint, wenn
+      <code>msg.payload.icon</code> keine andere nennt. Das Gerät lädt das Bild selbst, es muss
+      die Adresse also erreichen können.</dd>
+    <dt>Tag <span class="property-type">string</span></dt>
+    <dd>Eine Kennung für Benachrichtigungen, die zusammengehören, wenn <code>msg.payload.tag</code>
+      keine setzt. Eine neue Benachrichtigung <b>ersetzt die, die das Gerät noch anzeigt</b> und
+      die dieselbe Kennung trägt, statt eine weitere hinzuzufügen. Mit dem Tag
+      <code>laundry</code> bleibt zum Beispiel nur der letzte Stand der Waschmaschine auf dem
+      Bildschirm.</dd>
+    <dt>TTL (s) <span class="property-type">number</span></dt>
+    <dd>Lebensdauer (englisch „time to live“): So viele Sekunden hebt der Push-Dienst die Nachricht
+      für ein Gerät auf, das er nicht erreicht, etwa ein ausgeschaltetes Telefon. Danach verwirft
+      er sie. <code>0</code> stellt sofort zu oder gar nicht. Voreinstellung 86400 (ein Tag),
+      höchstens 2419200 (28 Tage).</dd>
+    <dt>Urgency <span class="property-type">string</span></dt>
+    <dd>Dringlichkeit der Nachricht für ein Gerät, das Strom spart. <code>very-low</code> darf
+      warten, bis das Gerät lädt und im WLAN ist, <code>low</code>, bis eines von beiden zutrifft,
+      <code>normal</code> wird ohne beides zugestellt und <code>high</code> auch bei schwachem
+      Akku. Wie weit sie sich daran halten, entscheiden Push-Dienste und Geräte selbst.
+      <code>high</code> passt für Alarme, ein niedrigerer Wert für alles, was warten kann.</dd>
+    <dt>Topic <span class="property-type">string</span></dt>
+    <dd>Eine Kennung für Nachrichten, die einander ersetzen, <b>solange sie beim Push-Dienst
+      warten</b>: Ein Gerät, das nicht erreichbar war, erhält dann nur die letzte Nachricht mit
+      diesem Topic. Bis zu 32 Buchstaben, Ziffern, <code>-</code> und <code>_</code>. Ohne Topic
+      wird jede Nachricht zugestellt.</dd>
+  </dl>
+  <p><b>Tag oder Topic?</b> Topic wirkt vor der Zustellung, beim Push-Dienst: Von mehreren
+    wartenden Nachrichten kommt nur die letzte an. Tag wirkt nach der Zustellung, auf dem Gerät:
+    Eine Benachrichtigung nimmt auf dem Bildschirm den Platz einer älteren ein. Beides lässt sich
+    zusammen verwenden.</p>
+
+  <h3>Eingangsdaten</h3>
+  <dl class="message-properties">
+    <dt>payload <span class="property-type">string | number | object</span></dt>
+    <dd>Eine Zeichenkette oder eine Zahl wird zum Text der Benachrichtigung. Ein Objekt kann
+      setzen:
+      <ul>
+        <li><code>title</code>, <code>body</code>: Titel und Text</li>
+        <li><code>url</code>: Adresse, die ein Antippen öffnet</li>
+        <li><code>icon</code>, <code>image</code>: Adressen eines kleinen und eines großen
+          Bildes</li>
+        <li><code>tag</code>: siehe <b>Tag</b></li>
+        <li><code>badge</code>: Zahl am Symbol der App, <code>0</code> entfernt sie</li>
+        <li><code>silent</code>: <code>true</code> für eine Benachrichtigung ohne Ton und ohne
+          Vibration</li>
+        <li><code>lang</code>, <code>dir</code>: Sprache und Schreibrichtung (<code>auto</code>,
+          <code>ltr</code>, <code>rtl</code>)</li>
+        <li><code>data</code>: ein beliebiger JSON-Wert für den Service Worker</li>
+      </ul>
+      Fehlen <code>title</code>, <code>url</code>, <code>icon</code> oder <code>tag</code> im
+      Objekt, gelten die Einstellungen des Nodes. Adressen müssen vollständig sein, und die ganze
+      Benachrichtigung darf höchstens 3072 Bytes groß sein.</dd>
+    <dt class="optional">devices <span class="property-type">string | array | object</span></dt>
+    <dd>Nur bei <b>Senden an: Geräte per Name</b>: ersetzt das Feld <b>Geräte</b>. Eine
+      Zeichenkette enthält Namen oder IDs, durch Kommas getrennt, ein Array je Eintrag einen Namen
+      oder eine ID. Als Einträge gelten auch Geräte, wie der Node <i>web push devices</i> sie
+      auflistet, und ein einzelnes Gerät geht ohne Array: Mit dem <code>msg.payload</code> einer
+      Nachricht des Nodes <i>web push subscribe</i> geht die Benachrichtigung an das Gerät, das
+      sich gerade angemeldet hat. Ein leerer Wert ist ein Fehler und bedeutet nie alle Geräte.</dd>
+    <dt class="optional">pushOptions <span class="property-type">object</span></dt>
+    <dd><code>ttl</code>, <code>urgency</code> und <code>topic</code> für diese eine Nachricht,
+      anstelle der Einstellungen des Nodes, zum Beispiel
+      <code>{"ttl":300,"urgency":"high"}</code>. Ein Schlüssel, der fehlt, behält die
+      Einstellung des Nodes, ein leeres <code>topic</code> sendet die Nachricht ohne Topic, und
+      jeder andere Schlüssel ist ein Fehler.</dd>
+    <dt class="optional">subscription <span class="property-type">object | array</span></dt>
+    <dd>Nur bei <b>Senden an: msg.subscription</b>: ein PushSubscription-Objekt oder ein Array
+      davon, wie der Node <i>web push subscribe</i> sie in <code>msg.subscription</code> ablegt.</dd>
+  </dl>
+
+  <h3>Ausgangsdaten</h3>
+  <ol class="node-ports">
+    <li>Gesendet: Mindestens ein Push-Dienst hat die Benachrichtigung angenommen.</li>
+    <li>Fehlgeschlagen: Kein Push-Dienst hat sie angenommen, oder die Eingabe war ungültig.</li>
+  </ol>
+  <p>Beide Ausgänge geben die eingehende Nachricht weiter, ergänzt um <code>msg.webPush</code>:</p>
+  <dl class="message-properties">
+    <dt>sent, failed <span class="property-type">number</span></dt>
+    <dd>Für wie viele Anmeldungen ein Push-Dienst die Benachrichtigung angenommen hat und für wie
+      viele nicht.</dd>
+    <dt>results <span class="property-type">array</span></dt>
+    <dd>Ein Eintrag je Anmeldung:
+      <ul>
+        <li><code>ok</code>: <code>true</code>, wenn der Push-Dienst die Benachrichtigung
+          angenommen hat</li>
+        <li><code>endpointHost</code>: Host des Push-Dienstes</li>
+        <li><code>name</code>, <code>id</code>: Name und ID des Geräts. Der Name fehlt, wenn das
+          Gerät keinen hat, die ID bei Anmeldungen aus <code>msg.subscription</code>.</li>
+        <li><code>statusCode</code>: HTTP-Status des Push-Dienstes, wenn er geantwortet hat</li>
+        <li><code>error</code>: nach einem Fehlschlag dessen Grund, siehe unten</li>
+        <li><code>expired</code>: nach einem Fehlschlag <code>true</code>, wenn der Push-Dienst
+          die Anmeldung als erloschen gemeldet hat (HTTP 404 oder 410)</li>
+      </ul></dd>
+    <dt>expired <span class="property-type">array</span></dt>
+    <dd>Die Endpunkte der Anmeldungen, die ein Push-Dienst als erloschen gemeldet hat. Geräte des
+      Konfigurations-Nodes werden sofort aus dessen Liste entfernt. Ein Flow, der an
+      <code>msg.subscription</code> sendet, bereinigt damit seine eigene Liste.</dd>
+    <dt class="optional">unknown <span class="property-type">array</span></dt>
+    <dd>Nur bei <b>Geräte per Name</b>: die Namen und IDs, die auf kein Gerät gepasst haben.</dd>
+    <dt class="optional">error <span class="property-type">string</span></dt>
+    <dd>Nur am zweiten Ausgang: warum nichts gesendet wurde, zum Beispiel
+      <code>no subscriptions</code>, <code>no device matches</code>,
+      <code>all devices are blocked</code>, <code>notification title is missing</code> oder
+      <code>no notification was accepted</code>.</dd>
+  </dl>
+  <p>Der <code>error</code> eines Ergebnisses sagt, woran eine Benachrichtigung gescheitert ist:</p>
+  <ul>
+    <li><code>push service answered HTTP 404</code> oder <code>410</code>: Die Anmeldung gibt es
+      nicht mehr, zum Beispiel weil die App vom Gerät entfernt wurde.</li>
+    <li><code>push service answered HTTP 401</code> oder <code>403</code>: Der Push-Dienst erkennt
+      die VAPID-Signatur nicht an. Typische Ursachen: Die Schlüssel wurden ersetzt, nachdem sich
+      das Gerät angemeldet hatte (es muss die Anmeldeseite wieder öffnen), der Push-Dienst lehnt
+      das Subject ab, oder die Uhr des Node-RED-Rechners geht falsch.</li>
+    <li><code>push service answered HTTP 413</code>: Die Nachricht ist dem Push-Dienst zu groß.
+      <code>429</code>: zu viele Nachrichten in kurzer Zeit.</li>
+    <li><code>push service not reachable</code>, <code>push service timed out</code>: Node-RED
+      ist nicht bis zum Push-Dienst durchgekommen. Die Internetverbindung des Rechners prüfen.</li>
+    <li>Jeder andere Text: Für diese Anmeldung wurde nichts gesendet. Liegt die Ursache auf diesem
+      Rechner, nennt das Node-RED-Log sie.</li>
+  </ul>
+
+  <h3>Details</h3>
+  <p><b>Was Geräte anzeigen.</b> Chrome, Edge und Firefox zeigen Titel, Text und
+    <code>icon</code>, Chrome und Edge zusätzlich <code>image</code>. iPhone, iPad und Safari auf
+    dem Mac zeigen Titel und Text mit dem Symbol der App: <code>icon</code> und
+    <code>image</code> beachten sie nicht, und ein <code>tag</code> ersetzt dort keine ältere
+    Benachrichtigung. <code>badge</code> setzt die Zahl am Symbol einer App auf dem
+    Home-Bildschirm, wie auf iPhone und iPad. Wo das System keine solche Zahl kennt, bleibt die
+    Angabe ohne Wirkung.</p>
+  <p><b>Gesperrte Geräte</b> erhalten nichts und erscheinen nicht in den Ergebnissen. Ist jedes
+    Gerät gesperrt, das die Nachricht erhalten würde, geht sie an den zweiten Ausgang.</p>
+  <p><b>Namen sind kein Schutz.</b> Ein Gerät wählt seinen Namen auf der Anmeldeseite selbst, und
+    die Geräteliste des Konfigurations-Nodes kann ihn ändern. Das Senden per Name dient der
+    Bequemlichkeit: Wer sich anmelden darf, kann einem Gerät jeden Namen geben. Eine Geräte-ID
+    kann ein Gerät nicht wählen.</p>
+  <p><b>Status.</b> <code>ready</code> nach einer Übernahme (deploy), danach das Ergebnis der
+    letzten Nachricht mit Tag und Uhrzeit, geschrieben wie im Node-RED-Log:
+    <code>sent 2 at 20 Dec 14:32:05</code>. Grün: Jedes Gerät wurde bedient. Gelb: Ein Teil ist
+    fehlgeschlagen, wie bei <code>sent 1, failed 1</code>. Rot: Alles ist fehlgeschlagen, wie bei
+    <code>failed 2</code>, oder nichts wurde gesendet, und der Text nennt den Grund.
+    <code>unknown 1</code> in diesem Text bedeutet, dass ein Name auf kein Gerät gepasst hat.
+    <code>missing config</code> und <code>invalid config</code>: Der Konfigurations-Node fehlt,
+    oder sein Subject oder seine Schlüssel sind ungültig; das Node-RED-Log nennt den Grund.
+    Statustexte und Fehlertexte sind in jeder Sprache des Editors englisch, damit sich ein Flow
+    auf sie verlassen kann.</p>
+  <p>Die Benachrichtigung nutzt das Format Declarative Web Push. Safari ab 18.4 zeigt sie direkt
+    an, andere Browser über den Service Worker der Anmeldeseite.</p>
+</script>

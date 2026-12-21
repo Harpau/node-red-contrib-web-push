@@ -66,8 +66,9 @@ Restart Node-RED after installation so the new nodes appear in the palette.
 ## Quick start
 
 1. Import the example flow *notify-all-devices* (Menu → Import → Examples).
-2. Open the `web push config` node, enter a subject such as
-   `mailto:admin@example.com` and click **Generate VAPID keys**.
+2. Open the `web push config` node, enter your own contact as **Subject**
+   (`mailto:` followed by your mail address) and click **Generate VAPID
+   keys**.
 3. Open the `web push subscribe` node and click **Generate** next to
    **Reg. code**, unless only trusted devices can reach Node-RED. Note the
    code and deploy.
@@ -84,30 +85,63 @@ debug sidebar. Its description in the info sidebar says how.
 Read [Securing the subscription page](#securing-the-subscription-page) before
 you make the page reachable from the internet.
 
+## Languages
+
+The dialogs and the help texts of the nodes come in English and German. The
+editor uses the language of the browser, or the one chosen under *User
+Settings → View → Language*. This README uses the English labels. The German
+editor shows these instead:
+
+| English | German |
+| --- | --- |
+| Public key, Private key | Öffentlicher Schlüssel, Privater Schlüssel |
+| Generate VAPID keys | VAPID-Schlüssel erzeugen |
+| Max. subscriptions | Max. Geräte |
+| Endpoints | Endpunkte |
+| Devices | Geräte |
+| Rename, Send test, Block, Unblock, Remove | Umbenennen, Test senden, Sperren, Entsperren, Entfernen |
+| Path, App title, Language | Pfad, App-Titel, Sprache |
+| Reg. code, Generate | Code, Erzeugen |
+| New per hour | Neue pro Stunde |
+| Send to, All devices, Devices by name | Senden an, Alle Geräte, Geräte per Name |
+| Title, Click URL, Icon URL | Titel, Klick-URL, Icon-URL |
+| Action | Aktion |
+
+Subject, Tag, TTL, Urgency and Topic keep their names, and so do the nodes.
+Status texts, `msg.webPush`, error texts and log lines are English in every
+language, so that a flow can rely on them. The subscription page has a setting
+of its own: **Language** in the subscribe node.
+
 ## Nodes
 
 ### web push config
 
 Shared configuration node:
 
-- **Subject**: `mailto:` address or `https:` URL that push services can use to
-  contact you. Apple rejects `https://localhost`.
+- **Subject**: your own `mailto:` address or an `https:` URL of yours. It is
+  sent along with every notification, so that a push service can contact the
+  sender. Apple rejects `https://localhost`.
 - **Public key / Private key**: VAPID key pair (P-256, base64url). The editor
   generates a pair with **Generate VAPID keys** and asks before it replaces
   keys that are already there. The private key is stored as a Node-RED
-  credential. Browsers bind each subscription to the public key, so after a
-  new key pair no device gets notifications until it has opened the
-  subscription page again, see [New VAPID keys](#new-vapid-keys). Both keys
-  have to come from the same pair: the nodes check that when they start and
-  report `invalid config` otherwise, with the reason in the Node-RED log.
+  credential, and the editor does not show it again. Keys that exist already
+  can be pasted into the two fields instead, see
+  [Backup and moving](#backup-and-moving). Browsers bind each subscription to
+  the public key, so after a new key pair no device gets notifications until
+  it has opened the subscription page again, see
+  [New VAPID keys](#new-vapid-keys). Both keys have to come from the same
+  pair: the nodes check that when they start and report `invalid config`
+  otherwise, with the reason in the Node-RED log.
 - **Max. subscriptions**: limit for the subscription store (default 20). Once
   it is reached, new devices are refused; devices that are already subscribed
   keep working. Blocked devices count as well.
 - **Endpoints**: by default only the push services listed above are accepted.
-  A subscription comes from the browser, so its endpoint is untrusted. The
+  A subscription comes from the browser, so its endpoint is untrusted, and
+  Node-RED sends every notification for that device to this address. The
   allowlist keeps a crafted subscription from making Node-RED send requests to
   other hosts, such as addresses in your own network. Enable the option only
-  for other standard push services, for example a self-hosted autopush.
+  for other standard push services, for example a self-hosted autopush, and
+  only when no stranger can reach the subscription page.
 
 The config node keeps its subscriptions in
 `<userDir>/web-push/<config-node-id>.json` (file mode `0600`), together with
@@ -180,8 +214,18 @@ the page, it gets nothing.
 
 ### web push subscribe
 
-Serves a small web app on the Node-RED HTTP node server (`httpNodeRoot`) below
-the configured **Path** (default `/web-push`):
+Serves a small web app on the Node-RED HTTP node server below the configured
+**Path** (default `/web-push`). Its address is the address of Node-RED,
+followed by `httpNodeRoot` from `settings.js`, the path and a `/`:
+`https://nodered.example.com/web-push/`, or
+`https://nodered.example.com/api/web-push/` with `httpNodeRoot: "/api"`. The
+dialog of the node shows the part after the host. A path consists of letters,
+digits, `-` and `_`, in one or more parts separated by `/`. Choose it before
+devices subscribe: a device that subscribed under another path keeps its
+subscription, but its home screen app and the taps on its notifications lead
+to the old address.
+
+The routes below the path:
 
 | Route | Purpose |
 | --- | --- |
@@ -243,16 +287,23 @@ Output messages:
 - `msg.replaces`: only for `updated`, when the device came with a new
   subscription: the endpoint of the subscription that this one replaces
 
+`updated` comes often: a subscribed device confirms its subscription every
+time it opens the page, and each time the node sends `updated`, also when
+nothing changed. A flow that only cares about new devices lets only messages
+with the topic `subscribed` pass, for example with a Switch node.
+
 A blocked device causes no message, whatever it does on the page. What the
 device list or the `web push devices` node does to a device causes no message
 either.
 
-The node status shows how many devices are subscribed, how many are blocked
-and whether a registration code is required, for example
-`3 subscribed, 1 blocked, code required`. `store error` means that the
-subscription file could not be read or written. The Node-RED log names the
-cause (`subscription store: ...`), and the node works again without a deploy
-as soon as the cause is gone.
+The node status:
+
+| Status | Meaning |
+| --- | --- |
+| `3 subscribed, 1 blocked, code required` (green) | How many devices are subscribed and how many are blocked. `code required` says that new devices need the registration code. |
+| `registration paused: wrong codes` (yellow) | After ten wrong codes new devices cannot register for up to ten minutes. Subscribed devices are not affected. |
+| `missing config`, `invalid config`, `invalid path`, `registration code too short` (red) | The page is not served and answers `404` until the setting is corrected and deployed. With `invalid config` the Node-RED log names what is wrong with the subject or the keys. |
+| `store error` (red) | The subscription file could not be read or written. The Node-RED log names the cause (`subscription store: ...`), and the node works again without a deploy as soon as the cause is gone. |
 
 **Access:** without a registration code, anyone who can open the page can
 subscribe. See [Securing the subscription page](#securing-the-subscription-page).
@@ -313,9 +364,26 @@ Blocked devices get nothing and do not appear in the results.
 
 The encoded notification may be at most 3072 bytes.
 
-**TTL** (seconds, default 86400), **Urgency** (`very-low`, `low`, `normal`,
-`high`) and **Topic** (replaces a still queued message with the same topic) are
-passed to the push service. `msg.pushOptions` sets them for one message:
+Not every device shows everything. Chrome, Edge and Firefox show title, text
+and `icon`; Chrome and Edge show `image` as well. iPhone, iPad and Safari on
+the Mac show title and text with the icon of the app: they ignore `icon` and
+`image`, and a `tag` does not replace an older notification there. `badge`
+sets the number at the icon of a home screen app, as on iPhone and iPad.
+
+Three settings tell the push service how to deliver:
+
+| Setting | Meaning |
+| --- | --- |
+| **TTL** | Time to live: how many seconds the push service keeps the message for a device that it cannot reach, such as a phone that is switched off. After that the message is dropped. `0` delivers at once or not at all. Default 86400 (one day), at most 2419200 (28 days). |
+| **Urgency** | How urgent the message is for a device that saves energy. `very-low` may wait until the device charges and is on Wi-Fi, `low` until it does one of the two, `normal` is delivered without either, and `high` also when the battery is low. Push services and devices decide how far they follow this. |
+| **Topic** | A label for messages that replace each other while they wait at the push service: a device that was offline gets only the latest message with this topic. Up to 32 letters, digits, `-` and `_`. |
+
+**Tag** and **Topic** both replace something, at different places. Topic works
+before delivery, at the push service: of several waiting messages only the
+last one arrives. Tag works after delivery, on the device: a notification
+takes the place of an older one on the screen. Both can be used together.
+
+`msg.pushOptions` sets TTL, urgency and topic for one message:
 
 ```json
 { "ttl": 300, "urgency": "high", "topic": "door" }
@@ -332,7 +400,8 @@ Both outputs carry `msg.webPush`:
   *All devices* and *Devices by name* these devices are removed from the
   store; with *msg.subscription* remove them from your own list.
 - `results`: one entry per subscription with `endpointHost`, `name`, `id` (for
-  stored devices), `ok`, `statusCode` and `error`
+  stored devices), `ok`, `statusCode` and, after a failure, `error` and
+  `expired` (`true` if the push service reported the subscription as gone)
 - `unknown`: only with *Devices by name*: the names and ids that matched no
   device
 - `error`: reason when the message goes to output 2, for example
@@ -351,7 +420,7 @@ The `error` of a result says where a notification failed:
 
 | `error` | Meaning |
 | --- | --- |
-| `push service answered HTTP <status>` | The push service refused the message. `404` and `410` mean that the subscription has expired. |
+| `push service answered HTTP <status>` | The push service refused the message. `404` and `410` mean that the subscription has expired; for the other answers see [Troubleshooting](#troubleshooting). |
 | `push service not reachable (<code>)` | Node-RED could not connect to the push service. The code names the kind, such as `ENOTFOUND` (name not resolved) or `ECONNREFUSED`. |
 | `push service timed out` | The push service did not answer within 15 seconds. |
 | `push message could not be prepared` | The message could not be encrypted or signed on this machine. Nothing was sent. |
@@ -496,6 +565,178 @@ from the internet.
   internet, protect it.
 - Start Node-RED with `NODE_ENV=production`. Otherwise its web server answers
   malformed requests with an error page that shows file paths of the server.
+
+## Behind a reverse proxy or a tunnel
+
+Devices need the subscription page over HTTPS. Node-RED itself can stay on
+plain HTTP when a reverse proxy or a tunnel in front of it provides HTTPS.
+
+- **Publish only the page.** That is the path of the subscribe node and
+  everything below it, by default `/web-push/`. The editor and the device list
+  (`/webpush-admin/...`) are not needed from outside. With the default
+  settings they share the port with the page, so a rule for the whole host
+  would publish the editor as well.
+- **Keep the path.** Serve the page under the path that the subscribe node
+  has. The page stores its own address with each subscription, as the address
+  that a tap on a notification opens.
+- **Pass the host name on.** The two `POST` routes only accept requests from
+  the page itself. Current browsers say so in a header of their own
+  (`Sec-Fetch-Site`). For older ones the package compares the `Origin` header
+  with `Host`, `X-Forwarded-Host` and `Forwarded`, so one of these has to
+  carry the host name that the device used.
+- **Only while devices subscribe.** Delivery goes from Node-RED to the push
+  services and never comes in from outside, so the rule can be switched off
+  once all devices are subscribed. A device needs the page again to subscribe
+  anew, for example after new VAPID keys. And a tap on a notification opens
+  the page unless **Click URL** or `msg.payload.url` names another address
+  that the device can reach.
+
+nginx, with the page as the only published path:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name push.example.com;
+    ssl_certificate     /etc/ssl/push.example.com.crt;
+    ssl_certificate_key /etc/ssl/push.example.com.key;
+
+    location /web-push/ {
+        proxy_pass http://127.0.0.1:1880;
+        proxy_set_header Host $host;
+    }
+}
+```
+
+Cloudflare Tunnel (`cloudflared`), in its configuration file:
+
+```yaml
+ingress:
+  - hostname: push.example.com
+    path: '^/web-push(/|$)'
+    service: http://localhost:1880
+  - service: http_status:404
+```
+
+`path` is a regular expression. Without it the rule would publish everything
+on that port, the editor included. A tunnel passes the path on as it is, so
+the public path is always the one of the subscribe node.
+
+A login in front of the page works as well: `httpNodeAuth`, a proxy that asks
+for a password or a service such as Cloudflare Access. See
+[Securing the subscription page](#securing-the-subscription-page) for what to
+test first.
+
+## Backup and moving
+
+Devices stay subscribed as long as three things stay together:
+
+| What | Where |
+| --- | --- |
+| Public key and the settings of the nodes | Flow file, usually `flows.json` |
+| Private key and registration code | Credentials file, usually `flows_cred.json`. It is encrypted with `credentialSecret` from `settings.js` or, without that setting, with a key in `.config.runtime.json`. |
+| Devices | `<userDir>/web-push/<config-node-id>.json` |
+
+- **Backup**: a copy of the Node-RED user directory (usually `~/.node-red`)
+  holds all of it, `settings.js` and `.config.runtime.json` included. The
+  credentials file and the file with the devices are what it takes to send
+  notifications to your devices, so keep the copy as safe as the original.
+- **Moving to another machine**: copy the user directory, or these files. The
+  config node has to keep its id, because the file with the devices is named
+  after it. A copied flow file keeps the ids.
+- **Export and import** carry less: an exported flow holds the public key,
+  but neither the private key nor the registration code nor the devices. The
+  editor does not show the private key again, so it cannot be copied out of
+  the dialog. If you want to carry a key pair from one Node-RED to another by
+  hand, make it outside of Node-RED, keep it in a safe place and paste both
+  keys into the config node:
+
+  ```bash
+  npx web-push generate-vapid-keys
+  ```
+
+  The command comes with the `web-push` library that this package uses and
+  prints a public and a private key in the form the config node expects.
+- **A new address**: a subscription belongs to the address of the page. If
+  the host name or the path changes, every device has to subscribe again at
+  the new address. Its old entry stays until its push service reports it as
+  gone. Remove it in the device list; otherwise the device may get every
+  notification twice.
+- **Lost keys**: with a new key pair the devices stay in the list, and each
+  one subscribes again by itself the next time it opens the page, see
+  [New VAPID keys](#new-vapid-keys).
+- **Lost devices**: without the file with the devices the list starts empty,
+  and every device has to enable notifications on the page again.
+
+## Troubleshooting
+
+Start with the device list in the `web push config` node. **Send test** sends
+to one device and shows what its push service answered. The list also shows
+when a notification for a device was last accepted and why the last ones
+failed. The send node reports the same in `msg.webPush.results`, and its
+second output carries the reason when nothing was sent.
+
+### Answers of the push services
+
+| Answer | Meaning | What helps |
+| --- | --- | --- |
+| `201` | Accepted. The push service delivers the notification when it reaches the device. | If nothing shows up, see below. |
+| `401`, `403` | The push service does not accept the VAPID signature. | Most often the keys were replaced after the device subscribed: let the device open the subscription page, see [New VAPID keys](#new-vapid-keys). Otherwise check the clock of the Node-RED machine, because a signature is valid for a limited time only, and the **Subject**: it has to be a `mailto:` address or an `https:` URL that the push service accepts. |
+| `404`, `410` | The subscription no longer exists: notifications were switched off on the device, the home screen app was removed, or the browser data was cleared. | Nothing. The device is removed from the list and can subscribe again. |
+| `413` | The notification is too large for the push service. | Send less text or less `data`. The node itself refuses more than 3072 bytes. |
+| `429` | Too many notifications in a short time. | Send less often. |
+
+Other texts: `push service not reachable` and `push service timed out` mean
+that Node-RED did not get through to the push service, so check the internet
+connection and the DNS of the machine. For anything else see the table of
+`error` texts under [web push send](#web-push-send).
+
+### Accepted, but nothing shows up
+
+An accepted notification is not yet a shown one. Check on the device:
+
+- the notification settings of the system for the browser or the home screen
+  app, and modes such as Do Not Disturb or Focus,
+- on a computer: whether the browser is running. Browsers usually show
+  notifications only while they run,
+- **Urgency**: a device that saves energy may hold back everything below
+  `high`,
+- **TTL**: with `0` the notification is dropped if the device is not reachable
+  at that moment. A test notification is dropped after five minutes.
+
+### A device cannot subscribe
+
+| What the device shows | Cause |
+| --- | --- |
+| An error page with `404` instead of the page | The status of the subscribe node is red, so the page is not served; or the address is not `https://<host><httpNodeRoot><Path>/`; or the proxy does not pass the path on. |
+| *Web Push only works over HTTPS (or localhost).* | The page was loaded over plain HTTP. |
+| *On iPhone and iPad: add this page with Share → Add to Home Screen …* | The page runs in the browser, not as a home screen app. |
+| *This browser does not support Web Push notifications.* | An old browser, a private window or a browser inside another app. On iPhone and iPad: iOS older than 16.4. |
+| *Notifications are blocked for this page.* | Notifications were refused earlier. Allow them in the settings of the browser, on iPhone and iPad in the system settings of the app. |
+| *The registration code is not correct.* | The code differs from **Reg. code** of the subscribe node. After a change of the code a deploy is needed. |
+| *Too many wrong registration codes.* | Ten wrong codes paused the registration for up to ten minutes. |
+| *Too many new registrations.* | **New per hour** is reached. |
+| *That did not work: subscription limit reached* | **Max. subscriptions** is reached. Remove a device or raise the limit. |
+| *That did not work: subscription endpoint is not a known push service* | The browser uses a push service that is not on the list, see [How delivery works](#how-delivery-works) and **Endpoints**. |
+| *That did not work: cross-site request rejected* | A proxy does not pass the host name on, see [Behind a reverse proxy or a tunnel](#behind-a-reverse-proxy-or-a-tunnel). |
+| *This device has been blocked …* | The device is blocked in the device list. |
+
+### iPhone and iPad
+
+- Notifications need iOS or iPadOS 16.4 or later and the page as an app on
+  the home screen: open the page in Safari, tap *Share → Add to Home Screen*
+  and open the app from there.
+- Notifications have to be enabled with a tap inside the home screen app.
+- The home screen app keeps its own data, apart from Safari. A login in front
+  of the page may be asked for once more inside the app.
+- Name and icon of the home screen app are fixed when it is added. To change
+  them, remove the app and add it again.
+- Removing the app from the home screen ends its subscription. Added again,
+  it is a new device: it needs the registration code, and it counts towards
+  **Max. subscriptions** next to its old entry, which stays until the next
+  notification for it fails. Remove the old entry in the device list first if
+  the limit leaves no room.
+- iPhone and iPad show the icon of the app. `icon` and `image` have no effect,
+  and a `tag` does not replace an older notification.
 
 ## Security
 
