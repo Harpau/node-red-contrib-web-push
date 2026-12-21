@@ -42,7 +42,7 @@
   </div>
   <div class="form-row">
     <label for="node-input-action"><i class="fa fa-cog"></i> <span data-i18n="web-push-devices.label.action"></span></label>
-    <select id="node-input-action">
+    <select id="node-input-action" style="width: 70%;">
       <option value="list" data-i18n="web-push-devices.action.list"></option>
       <option value="remove" data-i18n="web-push-devices.action.remove"></option>
       <option value="block" data-i18n="web-push-devices.action.block"></option>
@@ -54,7 +54,9 @@
 </script>
 
 <style>
-  /* A short explanation below a field, in line with the field. The same rule is in every node of this package. */
-  .web-push-hint { margin: 3px 0 0 104px; font-size: 12px; line-height: 1.45; color: var(--red-ui-primary-text-color, #555); }
+  /* A short explanation below a field, in line with the field. It takes the width that the dialog has
+     and asks for none of its own ("contain"): Node-RED opens a dialog as wide as its longest line, and a
+     dialog that is wider than the window is cut off. The same rule is in every node of this package. */
+  .web-push-hint { margin: 3px 0 0 104px; font-size: 12px; line-height: 1.45; color: var(--red-ui-primary-text-color, #555); contain: inline-size; }
   .web-push-hint code { font-size: inherit; }
 </style>

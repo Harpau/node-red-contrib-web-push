@@ -1,5 +1,98 @@
 # Changelog
 
+## 0.7.0 (2026-12-21, not published to npm)
+
+Comfort for the subscription page and the editor: a device can test itself
+and change its name on the page, the page follows the language and the colour
+scheme of the device, the subscribe dialog shows the address of the page as a
+link and as a QR code, and the send node can read its title, click URL and
+icon for each message. Existing subscriptions, keys and flows keep working.
+
+### Added
+
+- The subscription page:
+  - **Send test notification** for a subscribed device. It sends one
+    notification to that device alone, with the **App title** as its title,
+    the word for a test in the language of the page and the time of day, and
+    the page says that it was sent. A test that cannot be delivered within
+    five minutes is dropped.
+  - A subscribed device sees the name under which it is listed, also a name
+    that the device list gave it, and changes it with **Save name** or the
+    return key. An empty name takes the name away.
+  - A sentence at the top says what the page is for.
+  - The page follows the dark colour scheme of a device.
+- `web-push subscribe`: **Language** has the new choice *Automatic (language
+  of the browser)*. Each device then gets German or English as its browser
+  asks for it, and the test notification of the page comes in that language.
+  New nodes start with it.
+- `web-push subscribe`: the new row **Page** of the dialog shows the address
+  of the page as a link and as a QR code for the camera of a phone or tablet.
+  The dialog takes the address of Node-RED from the new field **Address**, or
+  from the editor itself when that runs over HTTPS.
+  - The QR code is drawn in the editor by a file of this package
+    (`resources/qr.js`). The package got no new dependency, and no address is
+    sent to a service. The code holds the address of the page and never the
+    registration code.
+- `web-push subscribe`: two routes for the page, `POST <path>/rename` and
+  `POST <path>/test`. Both name the device by the endpoint of its
+  subscription and follow the rules of the other `POST` routes: only
+  `application/json` up to 8 KB, only from the page itself, and through
+  `httpNodeMiddleware`.
+  - One device gets five tests and ten new names within five minutes. After
+    that the routes answer `429` with the reason `too-many-requests` and a
+    `Retry-After` header.
+  - A blocked device gets `403` with the reason `blocked`, and a device that
+    the server does not know `404` with `not-registered`. The page then
+    registers the device again, as a visit does.
+  - A test that the push service answers with `404` or `410` removes the
+    device, answers `410` with the reason `expired`, and the page shows the
+    device as not subscribed.
+- `web-push subscribe`: the node sends `updated` when a device changed its
+  name on the page, and `unsubscribed` when a test from the page found the
+  subscription gone.
+- `web-push send`: **Title**, **Click URL** and **Icon URL** hold a text, as
+  before, or name where the value is read for each message: a property of
+  `msg`, a value of the flow or global context, or an environment variable.
+  A place that holds nothing counts as an empty field.
+
+### Fixed
+
+- The dialogs of the config, subscribe and send nodes open as wide as the
+  dialogs of Node-RED itself, 500 to 526 pixels. Since the explanations below
+  the fields (0.6.0), Node-RED made a dialog as wide as its longest
+  explanation: 993 pixels for the config and the send node. In a browser
+  window with less room than that, the right part of the subscribe and send
+  dialogs was cut off, and the config dialog had to be scrolled sideways. The
+  explanations, the long label of **Endpoints**, the address in the row
+  **Page** and the device list now wrap within the width that a dialog has.
+- `web-push subscribe`: **Language** shows its choice in full. *Automatic
+  (language of the browser)* did not fit into the field.
+- `web-push devices`: **Action** shows its choices in full. Since 0.5.0 three
+  of the five did not fit into the field.
+
+### Changed
+
+- `web-push subscribe`: the dialog shows the address of the page in the row
+  **Page**, no longer below **Path**.
+- `POST <path>/subscribe` answers with the name under which the device is
+  listed: `{ "ok": true, "name": "..." }`, without `name` for a device that
+  has none.
+- The page shows the name field to a subscribed device as well. Until now it
+  was only there for the registration.
+- The example flow has the new fields, and its subscribe node uses the
+  automatic language.
+- README: the table of German labels also lists the choices of the
+  `web push devices` node, so that it covers every label and choice that the
+  README names.
+
+### Updating
+
+- Nodes of existing flows keep their settings: a subscribe node its language,
+  a send node its texts. Opening such a node and closing it with **Done**
+  marks it as changed, because it gains the new fields. That is harmless.
+- A page that is open on a device during the update loads the new script with
+  its next visit. Nothing has to be done on the devices.
+
 ## 0.6.0 (2026-12-20, not published to npm)
 
 Texts and help: the editor shows the nodes in German and English, every

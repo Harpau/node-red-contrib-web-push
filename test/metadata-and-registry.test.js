@@ -44,6 +44,21 @@ test("registry entries, runtime types and editor types are consistent", () => {
   }
 });
 
+test("the script for the QR code is part of the package, and the dialog fetches it by itself", () => {
+  assert.ok(packageJson.files.includes("resources"));
+  // Everything in this folder is served to anyone who can reach the editor.
+  assert.deepEqual(fs.readdirSync(path.join(rootDir, "resources")), ["qr.js"]);
+  // Node-RED serves the folder under the name of the package.
+  const dialog = fs.readFileSync(path.join(rootDir, "nodes", "web-push-subscribe.html"), "utf8");
+  assert.ok(dialog.includes(`const QR_SCRIPT = "resources/${packageJson.name}/qr.js";`));
+  // A script that a node file names itself must load, or Node-RED 4 shows
+  // none of the nodes of the package. So no node file names one.
+  for (const runtimePath of Object.values(packageJson["node-red"].nodes)) {
+    const html = fs.readFileSync(path.join(rootDir, runtimePath.replace(/\.js$/, ".html")), "utf8");
+    assert.doesNotMatch(html, /<script[^>]*\ssrc\s*=/i, runtimePath);
+  }
+});
+
 test("example flows parse, use only known types and contain no keys", () => {
   const examplesDir = path.join(rootDir, "examples");
   const files = fs.readdirSync(examplesDir).filter((file) => file.endsWith(".json"));
@@ -60,6 +75,33 @@ test("example flows parse, use only known types and contain no keys", () => {
       }
     }
   }
+});
+
+/** The settings that a node file declares: the names in its `defaults`. */
+function declaredSettings(type) {
+  const html = fs.readFileSync(path.join(rootDir, "nodes", `${type.replace(" ", "-")}.html`), "utf8");
+  const block = html.match(/\n {4}defaults: \{\n([\s\S]*?)\n {4}\},\n/)[1];
+  return [...block.matchAll(/^ {6}([A-Za-z]+): \{/gm)].map((match) => match[1]);
+}
+
+test("example flows carry every setting of their nodes, as the editor of this version saves them", () => {
+  // A node that lacks a setting still runs. But the editor marks it as
+  // changed as soon as its dialog is closed, and the person who only looked
+  // is asked to deploy.
+  assert.deepEqual(declaredSettings("web-push devices"), ["name", "config", "action"]);
+  const ofTheEditor = new Set(["id", "type", "z", "x", "y", "wires"]);
+  const examplesDir = path.join(rootDir, "examples");
+  let checked = 0;
+  for (const file of fs.readdirSync(examplesDir).filter((name) => name.endsWith(".json"))) {
+    for (const node of JSON.parse(fs.readFileSync(path.join(examplesDir, file), "utf8"))) {
+      if (expectedTypes.includes(node.type)) {
+        const settings = declaredSettings(node.type);
+        assert.deepEqual(Object.keys(node).filter((name) => !ofTheEditor.has(name)).sort(), [...settings].sort(), `${file}: ${node.type}`);
+        checked += 1;
+      }
+    }
+  }
+  assert.ok(checked >= 4, "nodes of this package in the examples");
 });
 
 test("README documents every node type and the npm package", () => {

@@ -38,6 +38,80 @@
     return root.replace(/\/+$/, "");
   }
 
+  // The address under which devices reach Node-RED, without a slash at its
+  // end, or null for a text that is none: only HTTPS, and nothing that
+  // belongs to one request or one person.
+  function publicBase(value) {
+    let url;
+    try {
+      url = new URL(String(value || "").trim());
+    } catch (error) {
+      return null;
+    }
+    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
+      return null;
+    }
+    return url.origin + url.pathname.replace(/\/+$/, "");
+  }
+
+  // The address of this editor, where it is one that devices could use too.
+  function editorBase() {
+    return window.location.protocol === "https:" ? window.location.origin : null;
+  }
+
+  // The QR code is made by a file of this package, which the editor fetches
+  // when a dialog first needs it. Should that fail, the dialog shows the
+  // address without a code.
+  const QR_SCRIPT = "resources/@compeso/node-red-contrib-web-push/qr.js";
+  let waitingForQr = null;
+  function withQr(callback) {
+    if (window.WebPushQr) {
+      callback(window.WebPushQr);
+      return;
+    }
+    if (waitingForQr) {
+      waitingForQr.push(callback);
+      return;
+    }
+    waitingForQr = [callback];
+    const script = document.createElement("script");
+    const finish = function() {
+      const waiting = waitingForQr;
+      waitingForQr = null;
+      waiting.forEach(function(waitingCallback) {
+        waitingCallback(window.WebPushQr || null);
+      });
+    };
+    script.onload = finish;
+    script.onerror = finish;
+    script.src = QR_SCRIPT;
+    document.head.appendChild(script);
+  }
+
+  // Dark modules on white with the quiet zone of four modules that readers
+  // expect, also in a dark theme of the editor.
+  function paintQr(canvas, code) {
+    const quiet = 4;
+    const modules = code.size + 2 * quiet;
+    const scale = Math.max(2, Math.min(4, Math.floor(200 / modules)));
+    const side = modules * scale;
+    // The size of the picture. The style sheet below shows it at this size
+    // where the dialog has the room, and smaller where it has not.
+    canvas.width = side;
+    canvas.height = side;
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, side, side);
+    context.fillStyle = "#000000";
+    for (let row = 0; row < code.size; row += 1) {
+      for (let col = 0; col < code.size; col += 1) {
+        if (code.modules[row][col]) {
+          context.fillRect((col + quiet) * scale, (row + quiet) * scale, scale, scale);
+        }
+      }
+    }
+  }
+
   RED.nodes.registerType("web-push subscribe", {
     category: "network",
     color: "#E2D96E",
@@ -45,8 +119,10 @@
       name: { value: "" },
       config: { value: "", type: "web-push config", required: true },
       path: { value: "/web-push", required: true, validate: RED.validators.regex(/^\/?[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*\/?$/) },
+      // Only for the link and the QR code in this dialog; the runtime does not read it.
+      publicUrl: { value: "", validate: function(value) { return String(value || "").trim() === "" || publicBase(value) !== null; } },
       title: { value: "Node-RED" },
-      language: { value: "en" },
+      language: { value: "auto" },
       maxNewPerHour: { value: 10, validate: RED.validators.number(true) }
     },
     credentials: {
@@ -68,18 +144,53 @@
         return node._("web-push-subscribe." + key);
       };
 
-      // The address of the page, as far as the editor can know it: the host
-      // under which devices reach Node-RED may differ from the editor's.
+      // The address of the page: what the Address field says, or the address
+      // of this editor. Devices may reach Node-RED under another address
+      // than the editor does, so an editor without HTTPS shows a pattern.
       const path = $("#node-input-path");
-      const showAddress = function() {
+      const address = $("#node-input-publicUrl");
+      const link = $("#web-push-subscribe-link");
+      const pattern = $("#web-push-subscribe-address");
+      const qrBlock = $("#web-push-subscribe-qr-block");
+      let shownAddress = null;
+      const showPage = function() {
         const mount = mountPath(path.val());
-        $("#web-push-subscribe-path-hint").toggle(mount !== null);
-        if (mount !== null) {
-          $("#web-push-subscribe-address").text("https://<" + tr("hint.host") + ">" + httpNodeRoot() + mount + "/");
+        const typed = String(address.val() || "").trim();
+        const base = typed === "" ? editorBase() : publicBase(typed);
+        const invalid = typed !== "" && base === null;
+        address.toggleClass("input-error", invalid);
+        $("#web-push-subscribe-address-warning").toggle(invalid);
+        $("#web-push-subscribe-page-row").toggle(mount !== null);
+        shownAddress = mount !== null && base !== null ? base + httpNodeRoot() + mount + "/" : null;
+        link.toggle(shownAddress !== null);
+        pattern.toggle(shownAddress === null);
+        $("#web-push-subscribe-page-hint").toggle(shownAddress !== null);
+        $("#web-push-subscribe-page-unknown").toggle(shownAddress === null);
+        if (shownAddress === null) {
+          qrBlock.hide();
+          if (mount !== null) {
+            pattern.text("https://<" + tr("hint.host") + ">" + httpNodeRoot() + mount + "/");
+          }
+          return;
         }
+        // As text and as an attribute, never as markup.
+        link.text(shownAddress).attr("href", shownAddress);
+        const wanted = shownAddress;
+        withQr(function(qr) {
+          // The answer may arrive after the fields have changed again.
+          if (wanted !== shownAddress) {
+            return;
+          }
+          const code = qr ? qr.encode(wanted) : null;
+          if (code) {
+            paintQr($("#web-push-subscribe-qr")[0], code);
+          }
+          qrBlock.toggle(Boolean(code));
+        });
       };
-      path.on("change input", showAddress);
-      showAddress();
+      path.on("change input", showPage);
+      address.on("change input", showPage);
+      showPage();
 
       // Below the code: what it does, or a warning when it is missing or too short.
       const code = $("#node-input-code");
@@ -101,6 +212,12 @@
       if (this.maxNewPerHour === undefined) {
         $("#node-input-maxNewPerHour").val(10);
       }
+    },
+    oneditsave: function() {
+      // The address is kept the way the dialog uses it.
+      const address = $("#node-input-publicUrl");
+      const base = publicBase(address.val());
+      address.val(base !== null ? base : String(address.val() || "").trim());
     }
   });
 })();
@@ -118,7 +235,24 @@
   <div class="form-row">
     <label for="node-input-path"><i class="fa fa-globe"></i> <span data-i18n="web-push-subscribe.label.path"></span></label>
     <input type="text" id="node-input-path" placeholder="/web-push">
-    <div class="web-push-hint" id="web-push-subscribe-path-hint"><span data-i18n="web-push-subscribe.hint.path"></span> <code id="web-push-subscribe-address"></code></div>
+    <div class="web-push-hint" data-i18n="web-push-subscribe.hint.path"></div>
+  </div>
+  <div class="form-row">
+    <label for="node-input-publicUrl"><i class="fa fa-link"></i> <span data-i18n="web-push-subscribe.label.publicUrl"></span></label>
+    <input type="text" id="node-input-publicUrl" placeholder="https://nodered.example.com" autocomplete="off" spellcheck="false">
+    <div class="web-push-hint" data-i18n="web-push-subscribe.hint.publicUrl"></div>
+    <div class="form-tips" id="web-push-subscribe-address-warning" style="display: none; margin-top: 6px;" data-i18n="web-push-subscribe.hint.publicUrlInvalid"></div>
+  </div>
+  <div class="form-row" id="web-push-subscribe-page-row">
+    <label><i class="fa fa-qrcode"></i> <span data-i18n="web-push-subscribe.label.page"></span></label>
+    <a id="web-push-subscribe-link" class="web-push-subscribe-page" target="_blank" rel="noopener noreferrer" style="display: none;"></a>
+    <code id="web-push-subscribe-address" class="web-push-subscribe-page"></code>
+    <div class="web-push-hint" id="web-push-subscribe-page-hint" style="display: none;" data-i18n="web-push-subscribe.hint.page"></div>
+    <div class="web-push-hint" id="web-push-subscribe-page-unknown" data-i18n="web-push-subscribe.hint.pageUnknown"></div>
+    <div class="web-push-hint" id="web-push-subscribe-qr-block" style="display: none;">
+      <canvas id="web-push-subscribe-qr" role="img" data-i18n="[aria-label]web-push-subscribe.label.qr"></canvas>
+      <div data-i18n="web-push-subscribe.hint.qr"></div>
+    </div>
   </div>
   <div class="form-row">
     <label for="node-input-title"><i class="fa fa-header"></i> <span data-i18n="web-push-subscribe.label.title"></span></label>
@@ -127,7 +261,8 @@
   </div>
   <div class="form-row">
     <label for="node-input-language"><i class="fa fa-language"></i> <span data-i18n="web-push-subscribe.label.language"></span></label>
-    <select id="node-input-language">
+    <select id="node-input-language" style="width: 70%;">
+      <option value="auto" data-i18n="web-push-subscribe.language.auto"></option>
       <option value="en">English</option>
       <option value="de">Deutsch</option>
     </select>
@@ -149,7 +284,18 @@
 </script>
 
 <style>
-  /* A short explanation below a field, in line with the field. The same rule is in every node of this package. */
-  .web-push-hint { margin: 3px 0 0 104px; font-size: 12px; line-height: 1.45; color: var(--red-ui-primary-text-color, #555); }
+  /* A short explanation below a field, in line with the field. It takes the width that the dialog has
+     and asks for none of its own ("contain"): Node-RED opens a dialog as wide as its longest line, and a
+     dialog that is wider than the window is cut off. The same rule is in every node of this package. */
+  .web-push-hint { margin: 3px 0 0 104px; font-size: 12px; line-height: 1.45; color: var(--red-ui-primary-text-color, #555); contain: inline-size; }
   .web-push-hint code { font-size: inherit; }
+  /* The address of the page, in the place of a field. A long one breaks instead of leaving the dialog or widening it. */
+  .web-push-subscribe-page { display: inline-block; width: 70%; vertical-align: middle; overflow-wrap: anywhere; word-break: break-all; contain: inline-size; }
+  code.web-push-subscribe-page { font-size: 12px; white-space: normal; }
+  /* The editor shows links in the colour of text. This one should look like what it is. */
+  #web-push-subscribe-link, #web-push-subscribe-link:hover, #web-push-subscribe-link:focus { color: var(--red-ui-text-color-link, #0088cc); text-decoration: underline; }
+  /* One point of the canvas per module point: without smoothing, also on screens with more pixels. The
+     code of a very long address is larger than the room below the field: it shrinks instead of leaving
+     the dialog. */
+  #web-push-subscribe-qr { display: block; margin: 6px 0 4px; image-rendering: pixelated; max-width: 100%; height: auto; }
 </style>

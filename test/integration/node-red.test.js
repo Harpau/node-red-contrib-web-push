@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
+const vm = require("node:vm");
 
 const { createSubscription } = require("../helpers/fixtures");
 const { APP_TITLE, findNodeRed, startNodeRed } = require("../helpers/node-red-instance");
@@ -47,6 +48,13 @@ const ADMIN_AUTH = `adminAuth: {
     },
   },`;
 
+// The file store of Node-RED without its cache: such a context can only be
+// read with a callback.
+const FILE_CONTEXT = 'contextStorage: { default: { module: "localfilesystem", config: { cache: false } } },';
+
+// Where the editor finds the file that draws the QR code of the subscribe
+// dialog, relative to its own address.
+const QR_SCRIPT = "resources/@compeso/node-red-contrib-web-push/qr.js";
 const PNG_ICONS = ["icon-192.png", "icon-512.png", "icon-maskable-512.png"];
 const GET_ROUTES = [
   "/push/",
@@ -102,10 +110,14 @@ for (const variant of VARIANTS) {
         assert.equal(res.headers["x-test-middleware"], "applied", route);
         assert.equal((await instance.request({ path: route, headers: { "X-Test-Block": "1" } })).status, 418, route);
       }
-      for (const route of ["subscribe", "unsubscribe"]) {
-        const blocked = await post(instance, route, { subscription: first, code: CODE, endpoint: first.endpoint }, { "X-Test-Block": "1" });
+      for (const route of ["subscribe", "unsubscribe", "rename", "test"]) {
+        const blocked = await post(instance, route, { subscription: first, code: CODE, endpoint: first.endpoint, name: "Tablet" }, { "X-Test-Block": "1" });
         assert.equal(blocked.status, 418, route);
       }
+      const index = await instance.request({ path: "/push/", headers: { "Accept-Language": "de-DE,de;q=0.9" } });
+      // The node names its language, so the page does not follow the browser.
+      assert.match(index.text, /<html lang="en">/);
+      assert.equal(index.headers.vary, undefined);
       const page = (await instance.request({ path: "/push/" })).text;
       assert.match(page, /<link rel="manifest" href="manifest\.webmanifest" crossorigin="use-credentials">/);
       assert.match(page, /"codeRequired":true/);
@@ -168,14 +180,69 @@ for (const variant of VARIANTS) {
       const fromPage = { "Sec-Fetch-Site": "same-origin", Origin: `http://127.0.0.1:${instance.port}` };
       const added = await post(instance, "subscribe", { subscription: first, name: "Tablet", code: CODE }, fromPage);
       assert.equal(added.status, 201);
-      assert.deepEqual(added.json(), { ok: true });
+      // The answer tells the page under which name the device is listed.
+      assert.deepEqual(added.json(), { ok: true, name: "Tablet" });
       // The refresh on the next visit carries neither the code nor the name.
       const appUrl = `http://127.0.0.1:${instance.port}/push/`;
-      assert.equal((await post(instance, "subscribe", { subscription: first, appUrl }, fromPage)).status, 200);
+      const refreshed = await post(instance, "subscribe", { subscription: first, appUrl }, fromPage);
+      assert.equal(refreshed.status, 200);
+      assert.deepEqual(refreshed.json(), { ok: true, name: "Tablet" });
       assert.deepEqual(
         instance.stored().map(({ endpoint, name, appUrl: storedAppUrl }) => ({ endpoint, name, appUrl: storedAppUrl })),
         [{ endpoint: first.endpoint, name: "Tablet", appUrl }],
       );
+    });
+
+    await t.test("the page of a device changes the name under which it is listed", async () => {
+      const fromPage = { "Sec-Fetch-Site": "same-origin", Origin: `http://127.0.0.1:${instance.port}` };
+      const renamed = await post(instance, "rename", { endpoint: first.endpoint, name: "  Tablet in the hall " }, fromPage);
+      assert.equal(renamed.status, 200);
+      assert.deepEqual(renamed.json(), { ok: true, name: "Tablet in the hall" });
+      assert.equal(instance.stored()[0].name, "Tablet in the hall");
+      // An empty name takes the name away.
+      const unnamed = await post(instance, "rename", { endpoint: first.endpoint, name: "" }, fromPage);
+      assert.deepEqual(unnamed.json(), { ok: true });
+      assert.equal("name" in instance.stored()[0], false);
+      assert.deepEqual((await post(instance, "rename", { endpoint: first.endpoint, name: "Tablet" }, fromPage)).json(), { ok: true, name: "Tablet" });
+
+      // Only the device itself knows its endpoint. Anything else is no device of this server.
+      const stranger = await post(instance, "rename", { endpoint: createSubscription().endpoint, name: "Mine now" }, fromPage);
+      assert.equal(stranger.status, 404);
+      assert.deepEqual(stranger.json(), { error: "device is not registered", reason: "not-registered" });
+      const noEndpoint = await post(instance, "rename", { name: "Mine now" }, fromPage);
+      assert.equal(noEndpoint.status, 400);
+      assert.deepEqual(noEndpoint.json(), { error: "endpoint is missing" });
+      const noName = await post(instance, "rename", { endpoint: first.endpoint, name: 5 }, fromPage);
+      assert.equal(noName.status, 400);
+      assert.deepEqual(noName.json(), { error: "name must be a string" });
+      const oversized = await post(instance, "rename", { endpoint: first.endpoint, name: "x".repeat(9_000) }, fromPage);
+      assert.equal(oversized.status, 413);
+      assert.deepEqual(oversized.json(), { error: "request body too large" });
+
+      // What a foreign page can make a browser send changes nothing.
+      const body = JSON.stringify({ endpoint: first.endpoint, name: "Changed" });
+      assert.equal((await post(instance, "rename", body, { "Content-Type": "text/plain" })).status, 415);
+      assert.equal((await post(instance, "rename", body, { "Sec-Fetch-Site": "cross-site", Origin: "https://evil.example" })).status, 403);
+      assert.equal((await post(instance, "rename", body, { Origin: "https://evil.example" })).status, 403);
+      assert.deepEqual(instance.stored().map((entry) => entry.name), ["Tablet"]);
+    });
+
+    await t.test("a test notification is only for a device that the server knows", async () => {
+      // No test below reaches a push service: each is refused before that.
+      const fromPage = { "Sec-Fetch-Site": "same-origin", Origin: `http://127.0.0.1:${instance.port}` };
+      const stranger = await post(instance, "test", { endpoint: createSubscription().endpoint }, fromPage);
+      assert.equal(stranger.status, 404);
+      assert.deepEqual(stranger.json(), { error: "device is not registered", reason: "not-registered" });
+      const noEndpoint = await post(instance, "test", {}, fromPage);
+      assert.equal(noEndpoint.status, 400);
+      assert.deepEqual(noEndpoint.json(), { error: "endpoint is missing" });
+      assert.equal((await post(instance, "test", "[]", fromPage)).status, 400);
+
+      const body = JSON.stringify({ endpoint: first.endpoint });
+      assert.equal((await post(instance, "test", body, { "Content-Type": "text/plain" })).status, 415);
+      assert.equal((await post(instance, "test", body, { "Sec-Fetch-Site": "cross-site", Origin: "https://evil.example" })).status, 403);
+      assert.equal((await post(instance, "test", body, { "Sec-Fetch-Site": "same-site" })).status, 403);
+      assert.equal((await post(instance, "test", body, { Origin: "https://evil.example" })).status, 403);
     });
 
     await t.test("answers oversized and malformed bodies without dropping the connection", async () => {
@@ -273,6 +340,13 @@ for (const variant of VARIANTS) {
       const tested = await act(kept.id, "test");
       assert.equal(tested.status, 409);
       assert.deepEqual(tested.json(), { error: "device is blocked" });
+      // The page of the device gets no test either, and the name stays as it was blocked.
+      for (const route of ["test", "rename"]) {
+        const refused = await post(instance, route, { endpoint: kept.endpoint, name: "Free again" });
+        assert.equal(refused.status, 403, route);
+        assert.deepEqual(refused.json(), { error: "device is blocked", reason: "blocked" }, route);
+      }
+      assert.equal(instance.stored()[0].name, "Kitchen tablet");
 
       const gone = await act(removed.id, "remove");
       assert.equal(gone.status, 200);
@@ -348,6 +422,20 @@ for (const variant of VARIANTS) {
       assert.deepEqual((await flow(instance, "devices")).json(), []);
     });
 
+    await t.test("the editor gets the script for the QR code of the subscribe dialog", async () => {
+      // The dialog asks for it relative to the address of the editor.
+      const res = await instance.request({ path: `${variant.adminRoot}/${QR_SCRIPT}` });
+      assert.equal(res.status, 200);
+      assert.match(res.headers["content-type"], /javascript/);
+      assert.ok(res.bytes.equals(fs.readFileSync(path.join(__dirname, "..", "..", "resources", "qr.js"))));
+      // What arrived is the encoder, as a browser would run it.
+      const browser = { self: {} };
+      vm.runInNewContext(res.text, browser);
+      const code = browser.self.WebPushQr.encode(`https://nodered.example/push/`);
+      assert.equal(code.size, 17 + 4 * code.version);
+      assert.equal(code.modules.length, code.size);
+    });
+
     await t.test("keeps the registration code, the private key and the endpoints out of the log", async () => {
       const output = await instance.waitForOutput(/limit of 3 new subscriptions per hour reached/);
       assert.equal(output.includes(CODE), false);
@@ -403,7 +491,80 @@ test("real Node-RED: the device list follows the permissions of the editor", { s
   assert.equal(instance.stored()[0].blocked, true);
   assert.equal((await admin(`devices/${id}/remove`, "full-access-token", "POST")).status, 200);
   assert.equal(instance.stored().length, 0);
+
+  // A browser fetches a script without the token of the editor. The file for
+  // the QR code holds nothing of this installation, so it needs no login.
+  const script = await instance.request({ path: `/${QR_SCRIPT}` });
+  assert.equal(script.status, 200);
+  assert.match(script.text, /WebPushQr/);
 });
+
+test("real Node-RED: a page with the automatic language follows the browser", { skip, timeout: 120_000 }, async (t) => {
+  const instance = await startNodeRed({ redJs, language: "auto" });
+  t.after(() => instance.stop());
+
+  const pageFor = (header) => instance.request({ path: "/push/", headers: header === undefined ? {} : { "Accept-Language": header } });
+  for (const [header, language] of [
+    ["de-DE,de;q=0.9,en;q=0.8", "de"],
+    ["de-AT", "de"],
+    ["en-US,en;q=0.9,de;q=0.8", "en"],
+    ["fr-FR,fr;q=0.9,de;q=0.5", "de"],
+    ["fr-FR,fr;q=0.9", "en"],
+    ["de;q=0,en", "en"],
+    [undefined, "en"],
+  ]) {
+    const page = await pageFor(header);
+    assert.equal(page.status, 200, String(header));
+    assert.ok(page.text.includes(`<html lang="${language}">`), `${header}: ${language}`);
+    // A cache between the device and Node-RED must not hand one language to every browser.
+    assert.equal(page.headers.vary, "Accept-Language", String(header));
+  }
+  const german = (await pageFor("de")).text;
+  assert.ok(german.includes("Hier lässt sich einstellen, ob dieses Gerät Benachrichtigungen von „Workshop &amp; Garden Alerts“ erhält."));
+  assert.ok(german.includes(">Benachrichtigungen aktivieren</button>"));
+  const english = (await pageFor("en")).text;
+  assert.ok(english.includes("Here you choose whether this device receives notifications from “Workshop &amp; Garden Alerts”."));
+  // The script and the service worker are the same for every language.
+  assert.equal((await instance.request({ path: "/push/app.js", headers: { "Accept-Language": "de" } })).headers.vary, undefined);
+  assert.doesNotMatch(instance.output(), /\[error\]/);
+});
+
+const CONTEXT_STORES = [
+  { name: "the context is kept in memory", extraSettings: "" },
+  { name: "the context is kept in files and read with a callback only", extraSettings: FILE_CONTEXT },
+];
+
+for (const store of CONTEXT_STORES) {
+  test(`real Node-RED: the send node reads title, click URL and icon where its fields name them, ${store.name}`, { skip, timeout: 120_000 }, async (t) => {
+    const instance = await startNodeRed({ redJs, extraSettings: store.extraSettings });
+    t.after(() => instance.stop());
+
+    // No device has subscribed, so nothing is sent. A message gets as far as
+    // the choice of devices only when its notification could be built.
+    const built = { sent: 0, failed: 0, expired: [], results: [], error: "no device matches", unknown: ["Nobody"] };
+    const refused = (error) => ({ sent: 0, failed: 0, expired: [], results: [], error });
+    const send = async (body) => (await flow(instance, "send-sourced", { devices: "Nobody", ...body })).json();
+
+    // Title from msg.heading, click URL from flow.pushUrl, icon from the
+    // environment variable WEB_PUSH_TEST_ICON of the tab.
+    assert.deepEqual(await send({ heading: "From the message", url: "https://nodered.example/ui/" }), built);
+    // What the message brings is read for each message.
+    assert.deepEqual(await send({ heading: { text: "no text" }, url: "https://nodered.example/ui/" }), refused("notification title must be a string"));
+    assert.deepEqual(await send({ url: "https://nodered.example/ui/" }), refused("notification title is missing"));
+    // So is the context: the flow stored this value a moment before.
+    assert.deepEqual(await send({ heading: "From the message", url: "not an address" }), refused("notification url must be an absolute URL"));
+    // A context value that is not set is no click URL, and the page of each device takes its place.
+    assert.deepEqual(await send({ heading: "From the message" }), built);
+
+    // The environment variable is read too: this one holds no address.
+    const badIcon = await flow(instance, "send-bad-env", { devices: "Nobody" });
+    assert.deepEqual(badIcon.json(), refused("notification icon must be an absolute URL"));
+
+    // A node of an older flow has no kinds of source: its fields are texts.
+    assert.deepEqual((await flow(instance, "send", { devices: "Nobody" })).json(), built);
+    assert.doesNotMatch(instance.output(), /\[error\]/);
+  });
+}
 
 test("real Node-RED: a store file that is no store is set aside", { skip, timeout: 120_000 }, async (t) => {
   // A file that was cut off, for example by a full disk.

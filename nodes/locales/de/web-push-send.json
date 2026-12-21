@@ -22,7 +22,7 @@
     },
     "hint": {
       "devices": "Namen oder IDs von Geräten, durch Kommas getrennt. <code>msg.devices</code> ersetzt dieses Feld.",
-      "title": "Gilt, wenn <code>msg.payload</code> keinen <code>title</code> setzt.",
+      "title": "Gilt, wenn <code>msg.payload</code> keinen <code>title</code> setzt. Wie bei den beiden Feldern darunter steht hier ein Text oder der Name einer Eigenschaft von <code>msg</code>, eines Kontextwerts oder einer Umgebungsvariable, die für jede Nachricht gelesen wird.",
       "url": "Wird beim Antippen der Benachrichtigung geöffnet, wenn <code>msg.payload.url</code> keine andere Adresse nennt. Leer: die Anmeldeseite.",
       "icon": "Adresse eines Bildes für die Benachrichtigung. iPhone, iPad und Safari zeigen stattdessen das Symbol der App.",
       "tag": "Kennung (englisch „tag“): Eine neue Benachrichtigung ersetzt auf dem Gerät die mit derselben Kennung. iPhone, iPad und Safari beachten sie nicht.",

@@ -87,8 +87,8 @@ function settingsFile({ port, extraSettings }) {
 const setFromPayload = (property) => ({ t: "set", p: property, pt: "msg", to: `payload.${property}`, tot: "msg" });
 
 /**
- * Nodes that let a test drive the devices node and the send node with HTTP
- * requests to "/test-flow/...". An answer is the device list, what the send
+ * Nodes that let a test drive the devices node and the send nodes with HTTP
+ * requests to "/test-flow/...". An answer is the device list, what a send
  * node wrote into msg.webPush, or the text of an error with status 422.
  * ("/flow/..." would not do: by default the editor API owns that path.)
  */
@@ -109,6 +109,43 @@ function flowUnderTest() {
     node("send", "web-push send", 280, { config: "cfg1", target: "devices", devices: "", title: "Node-RED", ttl: "60", urgency: "normal" }, [["report"], ["report"]]),
     change("report", 280, [{ t: "set", p: "payload", pt: "msg", to: "webPush", tot: "msg" }], "out"),
 
+    // A send node that reads its title from the message, its click URL from
+    // the flow context and its icon from an environment variable of the tab.
+    httpIn("in-sourced", "post", "/test-flow/send-sourced", 460, "pick-sourced"),
+    change("pick-sourced", 460, [
+      setFromPayload("devices"),
+      setFromPayload("heading"),
+      { t: "set", p: "pushUrl", pt: "flow", to: "payload.url", tot: "msg" },
+      { t: "set", p: "payload", pt: "msg", to: "Sent by the test flow", tot: "str" },
+    ], "send-sourced"),
+    node("send-sourced", "web-push send", 460, {
+      config: "cfg1",
+      target: "devices",
+      devices: "",
+      title: "heading",
+      titleType: "msg",
+      url: "pushUrl",
+      urlType: "flow",
+      icon: "WEB_PUSH_TEST_ICON",
+      iconType: "env",
+      ttl: "60",
+      urgency: "normal",
+    }, [["report"], ["report"]]),
+    // The same with an environment variable that holds no address.
+    httpIn("in-bad-env", "post", "/test-flow/send-bad-env", 520, "pick-bad-env"),
+    change("pick-bad-env", 520, [setFromPayload("devices"), { t: "set", p: "payload", pt: "msg", to: "Sent by the test flow", tot: "str" }], "send-bad-env"),
+    node("send-bad-env", "web-push send", 520, {
+      config: "cfg1",
+      target: "devices",
+      devices: "",
+      title: "Node-RED",
+      titleType: "str",
+      icon: "WEB_PUSH_TEST_NO_ADDRESS",
+      iconType: "env",
+      ttl: "60",
+      urgency: "normal",
+    }, [["report"], ["report"]]),
+
     node("catch", "catch", 340, { scope: null, uncaught: false }, [["report-error"]]),
     change("report-error", 340, [
       { t: "set", p: "payload", pt: "msg", to: "error.message", tot: "msg" },
@@ -125,8 +162,9 @@ function flowUnderTest() {
  * `httpNodeRoot` is the path below which Node-RED serves its HTTP nodes, such
  * as "/api". Without it they are served at the root, like the editor.
  * `storeFile` is the content of a store file that exists before the start.
+ * `language` is the language setting of the subscribe node.
  */
-async function startNodeRed({ redJs, extraSettings = "", httpNodeRoot = "", code, maxNewPerHour = 10, maxSubscriptions = 20, storeFile }) {
+async function startNodeRed({ redJs, extraSettings = "", httpNodeRoot = "", code, maxNewPerHour = 10, maxSubscriptions = 20, storeFile, language = "en" }) {
   const userDir = fs.mkdtempSync(path.join(os.tmpdir(), "web-push-node-red-"));
   const storePath = path.join(userDir, "web-push", "cfg1.json");
   if (storeFile !== undefined) {
@@ -149,7 +187,15 @@ async function startNodeRed({ redJs, extraSettings = "", httpNodeRoot = "", code
   }));
 
   fs.writeFileSync(path.join(userDir, "flows.json"), JSON.stringify([
-    { id: "tab1", type: "tab", label: "Web Push test" },
+    {
+      id: "tab1",
+      type: "tab",
+      label: "Web Push test",
+      env: [
+        { name: "WEB_PUSH_TEST_ICON", value: "https://nodered.example/icon.png", type: "str" },
+        { name: "WEB_PUSH_TEST_NO_ADDRESS", value: "not an address", type: "str" },
+      ],
+    },
     {
       id: "cfg1",
       type: "web-push config",
@@ -167,7 +213,7 @@ async function startNodeRed({ redJs, extraSettings = "", httpNodeRoot = "", code
       config: "cfg1",
       path: "/push",
       title: APP_TITLE,
-      language: "en",
+      language,
       maxNewPerHour,
       x: 120,
       y: 80,

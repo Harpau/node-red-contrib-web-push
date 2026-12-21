@@ -60,11 +60,15 @@ function createConfigNode({ store = createMemoryStore(), problems = [] } = {}) {
 const now = () => new Date(2026, 0, 2, 14, 32, 5);
 const NIGHT = new Date(2026, 11, 20, 3, 4, 5);
 
-function createSendNode({ configNode, sendPush, config = {}, clock = now }) {
-  const { RED, registeredTypes } = createFakeRed({ nodes: { "cfg-1": configNode } });
+/** `red` is what Node-RED has next to the nodes: `context`, `env` and `contextError` of the stand-in. */
+function createSendNode({ configNode, sendPush, config = {}, clock = now, red = {} }) {
+  const { RED, registeredTypes } = createFakeRed({ nodes: { "cfg-1": configNode }, ...red });
   registerSendNode(RED, { sendPush, now: clock });
   const Node = registeredTypes.get("web-push send");
-  return new Node({ id: "send-1", config: "cfg-1", title: "Node-RED", target: "all", ttl: "60", urgency: "normal", ...config });
+  const node = new Node({ id: "send-1", config: "cfg-1", title: "Node-RED", target: "all", ttl: "60", urgency: "normal", ...config });
+  // What the node asked Node-RED to read, for the tests of its sources.
+  node.propertyReads = RED.propertyReads;
+  return node;
 }
 
 async function input(node, msg) {
@@ -623,4 +627,143 @@ test("a stored entry that cannot be used is noted with the entry", async () => {
   assert.equal(stored.failures, 1);
   assert.equal(stored.lastError, "subscription keys are missing");
   assert.equal(typeof (await store.get(devices[0].endpoint)).lastSuccessAt, "string");
+});
+
+/** A send node with one device, and the notifications that reached the push service. */
+function createSourcedNode(config, red) {
+  const sent = [];
+  const node = createSendNode({
+    configNode: createConfigNode({ store: createMemoryStore([createSubscription()]) }),
+    sendPush: async (subscription, payload) => {
+      sent.push(JSON.parse(payload).notification);
+      return { statusCode: 201 };
+    },
+    config,
+    red,
+  });
+  return { node, sent };
+}
+
+test("title, click URL and icon can come from the message, the context or the environment", async () => {
+  const { node, sent } = createSourcedNode(
+    { title: "topic", titleType: "msg", url: "pushUrl", urlType: "flow", icon: "PUSH_ICON", iconType: "env" },
+    { context: { flow: { pushUrl: "https://nodered.example/ui/" } }, env: { PUSH_ICON: "https://nodered.example/icon.png" } },
+  );
+  assert.deepEqual(node.defaultTypes, { title: "msg", url: "flow", icon: "env" });
+
+  const [outputs] = await input(node, { topic: "Alarm", payload: "Water in the cellar" });
+  assert.deepEqual(node.propertyReads, [{ value: "topic", type: "msg" }, { value: "pushUrl", type: "flow" }, { value: "PUSH_ICON", type: "env" }]);
+  assert.equal(outputs[1], null);
+  assert.deepEqual(sent[0], {
+    title: "Alarm",
+    body: "Water in the cellar",
+    navigate: "https://nodered.example/ui/",
+    icon: "https://nodered.example/icon.png",
+  });
+
+  // What msg.payload sets still comes first.
+  await input(node, { topic: "Alarm", payload: { title: "From the payload", body: "x", url: "https://nodered.example/other/", icon: "https://nodered.example/other.png" } });
+  assert.deepEqual(sent[1], {
+    title: "From the payload",
+    body: "x",
+    navigate: "https://nodered.example/other/",
+    icon: "https://nodered.example/other.png",
+  });
+
+  // A property below the top level of the message, and the global context.
+  const nested = createSourcedNode(
+    { title: "event.title", titleType: "msg", url: "site", urlType: "global", icon: "", iconType: "str" },
+    { context: { global: { site: "https://nodered.example/" } } },
+  );
+  await input(nested.node, { event: { title: "Door" }, payload: "open" });
+  assert.deepEqual(nested.sent[0], { title: "Door", body: "open", navigate: "https://nodered.example/" });
+
+  // A number or a truth value is written out, as in msg.payload.
+  const number = createSourcedNode({ title: "count", titleType: "msg" });
+  await input(number.node, { count: 3, payload: "x" });
+  assert.equal(number.sent[0].title, "3");
+});
+
+test("what a source does not have counts as not set", async () => {
+  const failed = async (node, msg) => {
+    const [outputs] = await input(node, msg);
+    assert.equal(outputs[0], null);
+    return outputs[1].webPush.error;
+  };
+
+  // No title anywhere is the same error as with an empty Title field.
+  const { node, sent } = createSourcedNode({ title: "topic", titleType: "msg", url: "pushUrl", urlType: "flow", icon: "PUSH_ICON", iconType: "env" });
+  assert.equal(await failed(node, { payload: "x" }), "notification title is missing");
+  assert.equal(await failed(node, { topic: "", payload: "x" }), "notification title is missing");
+  assert.equal(await failed(node, { topic: null, payload: "x" }), "notification title is missing");
+  // Without a click URL and an icon the notification simply has none.
+  await input(node, { topic: "Alarm", payload: "x" });
+  assert.deepEqual(sent[0], { title: "Alarm", body: "x" });
+  // A title in msg.payload is enough.
+  await input(node, { payload: { title: "T", body: "x" } });
+  assert.deepEqual(sent[1], { title: "T", body: "x" });
+
+  // A parent that is missing, a name that is no path and an empty name.
+  for (const title of ["event.title", "event..title", "", "   "]) {
+    const broken = createSourcedNode({ title, titleType: "msg" });
+    assert.equal(await failed(broken.node, { payload: "x" }), "notification title is missing", title);
+    await input(broken.node, { payload: { title: "T", body: "x" } });
+    assert.equal(broken.sent.length, 1, title);
+    // A field without a name is not even asked of Node-RED.
+    assert.equal(broken.node.propertyReads.length, title.trim() === "" ? 0 : 2, title);
+  }
+
+  // A context key that Node-RED cannot work out: it throws instead of answering.
+  const brokenKey = createSourcedNode({ title: "T", url: "pages[msg.", urlType: "flow" });
+  await input(brokenKey.node, { payload: "x" });
+  assert.deepEqual(brokenKey.sent[0], { title: "T", body: "x" });
+  assert.deepEqual(brokenKey.node.propertyReads, [{ value: "pages[msg.", type: "flow" }]);
+  assert.deepEqual(brokenKey.node.errors, []);
+
+  // A context store that does not answer.
+  const noStore = createSourcedNode({ title: "T", url: "pushUrl", urlType: "flow" }, { contextError: new Error("Unknown context store") });
+  await input(noStore.node, { payload: "x" });
+  assert.deepEqual(noStore.sent[0], { title: "T", body: "x" });
+  assert.deepEqual(noStore.node.errors, []);
+});
+
+test("the tag of the node goes with every notification that names none", async () => {
+  // With a source in use for another field, and without any.
+  for (const config of [{ title: "topic", titleType: "msg" }, { title: "Laundry" }]) {
+    const { node, sent } = createSourcedNode({ tag: "laundry", ...config });
+    await input(node, { topic: "Laundry", payload: "done" });
+    assert.deepEqual(sent[0], { title: "Laundry", body: "done", tag: "laundry" });
+    await input(node, { topic: "Laundry", payload: { body: "done", tag: "dryer" } });
+    assert.deepEqual(sent[1], { title: "Laundry", body: "done", tag: "dryer" });
+  }
+});
+
+test("a value of the wrong kind from a source is refused like one in msg.payload", async () => {
+  const errorOf = async (config, red, msg = { payload: "x" }) => {
+    const { node, sent } = createSourcedNode(config, red);
+    const [outputs] = await input(node, msg);
+    assert.equal(sent.length, 0);
+    assert.equal(outputs[0], null);
+    // The status says what was wrong, with the time.
+    assert.equal(node.statusCalls.at(-1).text, `${outputs[1].webPush.error} at 2 Jan 14:32:05`);
+    return outputs[1].webPush.error;
+  };
+
+  assert.equal(await errorOf({ title: "t", titleType: "flow" }, { context: { flow: { t: { text: "T" } } } }), "notification title must be a string");
+  assert.equal(await errorOf({ title: "T", url: "u", urlType: "global" }, { context: { global: { u: "/ui/" } } }), "notification url must be an absolute URL");
+  assert.equal(await errorOf({ title: "T", icon: "ICON", iconType: "env" }, { env: { ICON: "ftp://nodered.example/icon.png" } }), "notification icon must use http or https");
+  assert.equal(await errorOf({ title: "T", url: "link", urlType: "msg" }, {}, { link: ["https://nodered.example/"], payload: "x" }), "notification url must be a string");
+});
+
+test("nodes saved before the choice existed read their fields as text", async () => {
+  // No types at all, as in a flow of version 0.6.0, and types the editor does not offer.
+  for (const types of [{}, { titleType: "jsonata", urlType: "", iconType: 5 }, { titleType: "str", urlType: "str", iconType: "str" }]) {
+    const { node, sent } = createSourcedNode(
+      { title: "topic", url: "https://nodered.example/ui/", icon: "https://nodered.example/icon.png", ...types },
+      { context: { flow: { topic: "from the context" } }, env: { topic: "from the environment" } },
+    );
+    assert.deepEqual(node.defaultTypes, { title: "str", url: "str", icon: "str" });
+    await input(node, { topic: "from the message", payload: "x" });
+    assert.deepEqual(sent[0], { title: "topic", body: "x", navigate: "https://nodered.example/ui/", icon: "https://nodered.example/icon.png" });
+  }
 });

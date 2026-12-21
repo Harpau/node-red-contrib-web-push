@@ -29,7 +29,21 @@ function createFakeHttp() {
   return app;
 }
 
-function createFakeRed({ nodes = {}, settings = {} } = {}) {
+/** A property of a message by its path, like RED.util.getMessageProperty: a missing parent throws. */
+function readPath(msg, expression) {
+  if (typeof expression !== "string" || !/^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*$/.test(expression)) {
+    throw Object.assign(new Error(`Invalid property expression: ${expression}`), { code: "INVALID_EXPR" });
+  }
+  return expression.split(".").reduce((value, key) => value[key], msg);
+}
+
+/**
+ * `context` holds what flows have stored (`{ flow: {...}, global: {...} }`)
+ * and `env` the environment variables, for RED.util.evaluateNodeProperty.
+ * `contextError` makes every read of the context fail, as with a context
+ * store that does not answer. `RED.propertyReads` lists what was asked.
+ */
+function createFakeRed({ nodes = {}, settings = {}, context = {}, env = {}, contextError } = {}) {
   const registeredTypes = new Map();
   const typeOptions = new Map();
   const httpNode = createFakeHttp();
@@ -39,7 +53,54 @@ function createFakeRed({ nodes = {}, settings = {} } = {}) {
     settings,
     httpNode,
     httpAdmin,
+    propertyReads: [],
     auth: { needsPermission: () => (req, res, next) => next() },
+    util: {
+      // As in Node-RED: with a callback the result arrives there, for the
+      // context only later; a failure is the first argument of the callback.
+      // The context and the variables of a flow belong to a node: a call
+      // without one gets the name back for the context and nothing for a
+      // variable. A key that refers to the message is worked out before the
+      // context is asked, and a broken one throws right there, callback or
+      // not. This stand-in knows no such references, so each one is broken.
+      evaluateNodeProperty(value, type, node, msg, callback) {
+        RED.propertyReads.push({ value, type });
+        if ((type === "flow" || type === "global") && node) {
+          if (/\[msg/.test(value)) {
+            throw Object.assign(new Error(`Invalid property expression: ${value}`), { code: "INVALID_EXPR" });
+          }
+          setImmediate(() => {
+            if (contextError) {
+              callback(contextError);
+            } else {
+              callback(undefined, (context[type] || {})[value]);
+            }
+          });
+          return undefined;
+        }
+        let result;
+        try {
+          if (type === "msg") {
+            result = readPath(msg, value);
+          } else if (type === "env") {
+            result = node && Object.hasOwn(env, value) ? env[value] : "";
+          } else {
+            result = value;
+          }
+        } catch (error) {
+          if (callback) {
+            callback(error);
+            return undefined;
+          }
+          throw error;
+        }
+        if (callback) {
+          callback(undefined, result);
+          return undefined;
+        }
+        return result;
+      },
+    },
     nodes: {
       createNode(node, config) {
         node.id = config.id;

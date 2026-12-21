@@ -29,16 +29,22 @@ const ROUTES = [
   ["GET", "/push/icon-maskable-512.png"],
   ["POST", "/push/subscribe"],
   ["POST", "/push/unsubscribe"],
+  ["POST", "/push/rename"],
+  ["POST", "/push/test"],
 ];
 
-/** `prepare(userDir)` runs before the nodes start, for example to place a store file. */
-function setup({ subscribeConfig = {}, configOverrides = {}, maxSubscriptions, settings = {}, prepare } = {}) {
+/**
+ * `prepare(userDir)` runs before the nodes start, for example to place a
+ * store file. `sendPush` stands in for the push services and `date` for the
+ * clock of the config node; `now` is the clock of the limits, in milliseconds.
+ */
+function setup({ subscribeConfig = {}, configOverrides = {}, maxSubscriptions, settings = {}, prepare, sendPush, date, now } = {}) {
   const userDir = fs.mkdtempSync(path.join(os.tmpdir(), "web-push-user-"));
   prepare?.(userDir);
   const nodes = {};
   const { RED, registeredTypes, typeOptions } = createFakeRed({ nodes, settings: { userDir, ...settings } });
-  registerConfigNode(RED);
-  registerSubscribeNode(RED);
+  registerConfigNode(RED, { sendPush, now: date });
+  registerSubscribeNode(RED, { now });
 
   const keys = createVapidKeys();
   const ConfigNode = registeredTypes.get("web-push config");
@@ -62,7 +68,7 @@ async function call(handler, req) {
   return res;
 }
 
-/** Posts an already parsed JSON body to one of the two POST routes. */
+/** Posts an already parsed JSON body to one of the POST routes. */
 function post(RED, route, body, headers) {
   return call(RED.httpNode.find("POST", `/push/${route}`), createJsonRequest(body, headers));
 }
@@ -173,7 +179,8 @@ test("stores a subscription posted by the app and emits an event", async () => {
 
   const res = await call(RED.httpNode.find("POST", "/push/subscribe"), createStreamRequest(body));
   assert.equal(res.statusCode, 201);
-  assert.deepEqual(res.body, { ok: true });
+  // The page learns under which name the device is listed.
+  assert.deepEqual(res.body, { ok: true, name: "iPhone" });
   assert.equal(node.sent[0].topic, "subscribed");
 
   const stored = await configNode.store.list();
@@ -186,6 +193,7 @@ test("stores a subscription posted by the app and emits an event", async () => {
 
   const again = await post(RED, "subscribe", JSON.parse(body));
   assert.equal(again.statusCode, 200);
+  assert.deepEqual(again.body, { ok: true, name: "iPhone" });
   assert.equal(node.sent[1].topic, "updated");
   assert.deepEqual(node.sent[1].payload, node.sent[0].payload);
 
@@ -201,8 +209,10 @@ test("a refresh keeps the device name, and the event carries it", async () => {
   const appUrl = "https://nodered.example/push/";
   assert.equal((await post(RED, "subscribe", { subscription, name: "Tablet", appUrl })).statusCode, 201);
 
-  // What the page sends on every later visit: no name.
-  assert.equal((await post(RED, "subscribe", { subscription, appUrl })).statusCode, 200);
+  // What the page sends on every later visit: no name. The answer has the stored one.
+  const visit = await post(RED, "subscribe", { subscription, appUrl });
+  assert.equal(visit.statusCode, 200);
+  assert.deepEqual(visit.body, { ok: true, name: "Tablet" });
   const { id } = node.sent[0].payload;
   assert.match(id, ID);
   assert.equal(node.sent[1].topic, "updated");
@@ -230,8 +240,8 @@ test("a refresh keeps the device name, and the event carries it", async () => {
 
   // A device without a name stays without one.
   const nameless = createSubscription();
-  await post(RED, "subscribe", { subscription: nameless });
-  await post(RED, "subscribe", { subscription: nameless });
+  assert.deepEqual((await post(RED, "subscribe", { subscription: nameless })).body, { ok: true });
+  assert.deepEqual((await post(RED, "subscribe", { subscription: nameless })).body, { ok: true });
   assert.deepEqual(node.sent[6].payload, { name: undefined, endpointHost: "fcm.googleapis.com", id: node.sent[5].payload.id });
   assert.notEqual(node.sent[6].payload.id, id);
   assert.deepEqual(node.sent[6].subscription, nameless);
@@ -712,6 +722,335 @@ test("the registration code stays a credential", async () => {
     + Object.values(properties).filter((value) => typeof value === "string").join(" ")
     + fs.readFileSync(path.join(userDir, "web-push", "cfg-1.json"), "utf8");
   assert.equal(visible.includes(CODE), false);
+});
+
+test("the page is served in the language of the node, or of the browser that asks", async () => {
+  const lang = (res) => res.body.match(/<html lang="([^"]*)">/)[1];
+  const visit = (RED, acceptLanguage) => call(
+    RED.httpNode.find("GET", "/push/"),
+    { originalUrl: "/push/", headers: acceptLanguage === undefined ? {} : { "accept-language": acceptLanguage } },
+  );
+
+  // A fixed language does not look at the browser.
+  const german = setup({ subscribeConfig: { language: "de" } });
+  assert.equal(german.node.language, "de");
+  const fixed = await visit(german.RED, "en-US,en;q=0.9");
+  assert.equal(lang(fixed), "de");
+  assert.equal("Vary" in fixed.headers, false);
+  assert.equal(lang(await visit(setup({ subscribeConfig: { language: "en" } }).RED, "de")), "en");
+
+  const auto = setup({ subscribeConfig: { language: "auto" } });
+  assert.equal(auto.node.language, "auto");
+  for (const [header, expected] of [
+    ["de-DE,de;q=0.9,en;q=0.8", "de"],
+    ["de-AT", "de"],
+    ["en-US,en;q=0.9,de;q=0.8", "en"],
+    ["fr-FR,fr;q=0.9,de;q=0.5,en;q=0.4", "de"],
+    ["fr, en;q=0.6, de;q=0.5", "en"],
+    ["fr-FR,fr;q=0.9", "en"],
+    ["de;q=0, en", "en"],
+    ["*", "en"],
+    ["", "en"],
+    [undefined, "en"],
+  ]) {
+    const res = await visit(auto.RED, header);
+    assert.equal(lang(res), expected, String(header));
+    // A cache between the device and Node-RED must not hand German to the next browser.
+    assert.equal(res.headers.Vary, "Accept-Language", String(header));
+    assert.match(res.body, expected === "de" ? /Benachrichtigungen aktivieren/ : /Enable notifications/, String(header));
+  }
+  // A request without headers at all, as from a test of the route.
+  assert.equal(lang(await call(auto.RED.httpNode.find("GET", "/push/"), { originalUrl: "/push/" })), "en");
+
+  // Nodes saved before the setting existed, and values the editor does not offer, mean English.
+  for (const language of [undefined, "", "fr", "AUTO", 7]) {
+    const { node, RED } = setup({ subscribeConfig: { language } });
+    assert.equal(node.language, "en", String(language));
+    assert.equal(lang(await visit(RED, "de")), "en", String(language));
+  }
+});
+
+test("the page of a device changes the name it is listed under", async () => {
+  const { RED, node, configNode } = setup();
+  const subscription = createSubscription();
+  const appUrl = "https://nodered.example/push/";
+  await post(RED, "subscribe", { subscription, name: "Tablet", appUrl });
+  const { id } = node.sent[0].payload;
+
+  const renamed = await post(RED, "rename", { endpoint: subscription.endpoint, name: "  Küche\n " });
+  assert.equal(renamed.statusCode, 200);
+  assert.deepEqual(renamed.body, { ok: true, name: "Küche" });
+  assert.equal((await configNode.store.get(subscription.endpoint)).name, "Küche");
+  // Flows hear of the new name like of any other change of the entry.
+  assert.deepEqual(node.sent[1], {
+    topic: "updated",
+    payload: { name: "Küche", endpointHost: "fcm.googleapis.com", id },
+    subscription: { ...subscription, name: "Küche", appUrl },
+  });
+
+  // The same name again changes nothing: no event, and the file is not written.
+  let writes = 0;
+  const persist = configNode.store.persist.bind(configNode.store);
+  configNode.store.persist = () => { writes += 1; return persist(); };
+  const same = await post(RED, "rename", { endpoint: subscription.endpoint, name: " Küche " });
+  assert.deepEqual(same.body, { ok: true, name: "Küche" });
+  assert.equal(node.sent.length, 2);
+  assert.equal(writes, 0);
+
+  // The name is cut like every device name.
+  const long = await post(RED, "rename", { endpoint: subscription.endpoint, name: "x".repeat(100) });
+  assert.equal(long.body.name, "x".repeat(64));
+
+  // An empty name takes the name away.
+  const cleared = await post(RED, "rename", { endpoint: subscription.endpoint, name: "   " });
+  assert.deepEqual(cleared.body, { ok: true });
+  assert.equal("name" in (await configNode.store.get(subscription.endpoint)), false);
+  assert.deepEqual(node.sent.at(-1).payload, { name: undefined, endpointHost: "fcm.googleapis.com", id });
+  assert.deepEqual(node.sent.at(-1).subscription, { ...subscription, appUrl });
+  const events = node.sent.length;
+
+  // The store keeps an endpoint the way the URL parser writes it; the page may spell it differently.
+  const spelled = subscription.endpoint.replace("https://fcm.googleapis.com", "HTTPS://FCM.googleapis.com:443");
+  assert.deepEqual((await post(RED, "rename", { endpoint: spelled, name: "Tablet" })).body, { ok: true, name: "Tablet" });
+  assert.equal(node.sent.length, events + 1);
+
+  // What is no request of a registered device.
+  const notString = await post(RED, "rename", { endpoint: subscription.endpoint, name: 42 });
+  assert.equal(notString.statusCode, 400);
+  assert.deepEqual(notString.body, { error: "name must be a string" });
+  assert.equal((await post(RED, "rename", { endpoint: subscription.endpoint })).statusCode, 400);
+  for (const endpoint of [undefined, "", 42, null, { href: subscription.endpoint }]) {
+    const res = await post(RED, "rename", { endpoint, name: "x" });
+    assert.equal(res.statusCode, 400, String(endpoint));
+    assert.deepEqual(res.body, { error: "endpoint is missing" });
+  }
+  for (const endpoint of ["https://fcm.googleapis.com/fcm/send/unknown", "not a url", "constructor"]) {
+    const res = await post(RED, "rename", { endpoint, name: "x" });
+    assert.equal(res.statusCode, 404, endpoint);
+    assert.deepEqual(res.body, { error: "device is not registered", reason: "not-registered" });
+  }
+  // A body that is JSON, but no object.
+  assert.equal((await call(RED.httpNode.find("POST", "/push/rename"), createStreamRequest("null"))).statusCode, 400);
+  assert.equal((await call(RED.httpNode.find("POST", "/push/rename"), createStreamRequest("[]"))).statusCode, 400);
+  assert.equal((await configNode.store.get(subscription.endpoint)).name, "Tablet");
+  assert.equal(node.sent.length, events + 1);
+  assert.deepEqual(node.errors, []);
+});
+
+test("a blocked device cannot change its name or ask for a test", async () => {
+  const calls = [];
+  const { RED, node, configNode } = setup({ sendPush: async () => { calls.push(1); return { statusCode: 201 }; } });
+  const subscription = createSubscription();
+  await post(RED, "subscribe", { subscription, name: "Guest" });
+  await configNode.store.setBlocked([node.sent[0].payload.id], true);
+
+  for (const [route, body] of [["rename", { endpoint: subscription.endpoint, name: "Kitchen" }], ["test", { endpoint: subscription.endpoint }]]) {
+    const res = await post(RED, route, body);
+    assert.equal(res.statusCode, 403, route);
+    assert.deepEqual(res.body, { error: "device is blocked", reason: "blocked" }, route);
+  }
+  // Otherwise it could take the name of another device while it waits in the list.
+  assert.equal((await configNode.store.get(subscription.endpoint)).name, "Guest");
+  assert.equal(calls.length, 0);
+  assert.equal(node.sent.length, 1);
+});
+
+test("a device may change its name ten times in five minutes", async () => {
+  let time = Date.UTC(2026, 11, 20, 12, 0, 0);
+  const { RED, node, configNode } = setup({ now: () => time });
+  const subscription = createSubscription();
+  const neighbour = createSubscription();
+  await post(RED, "subscribe", { subscription, name: "Tablet" });
+  await post(RED, "subscribe", { subscription: neighbour, name: "Phone" });
+
+  for (let count = 1; count <= 10; count += 1) {
+    time += 1000;
+    assert.equal((await post(RED, "rename", { endpoint: subscription.endpoint, name: `Name ${count}` })).statusCode, 200, String(count));
+  }
+  // Every new name is a write of the store file.
+  const refused = await post(RED, "rename", { endpoint: subscription.endpoint, name: "Name 11" });
+  assert.equal(refused.statusCode, 429);
+  assert.deepEqual(refused.body, { error: "too many requests, try again later", reason: "too-many-requests" });
+  assert.equal(refused.headers["Retry-After"], "291");
+  assert.equal((await configNode.store.get(subscription.endpoint)).name, "Name 10");
+  // The name the device already has is no change and is still answered.
+  assert.equal((await post(RED, "rename", { endpoint: subscription.endpoint, name: "Name 10" })).statusCode, 200);
+  // The limit belongs to one device.
+  assert.equal((await post(RED, "rename", { endpoint: neighbour.endpoint, name: "Other" })).statusCode, 200);
+
+  time += 291 * 1000;
+  assert.equal((await post(RED, "rename", { endpoint: subscription.endpoint, name: "Name 11" })).statusCode, 200);
+  assert.equal((await post(RED, "rename", { endpoint: subscription.endpoint, name: "Name 12" })).statusCode, 429);
+  assert.deepEqual(node.warnings, []);
+});
+
+test("the page of a device asks for a test notification to itself", async () => {
+  const calls = [];
+  let answer = () => ({ statusCode: 201 });
+  const { RED, node, configNode, keys } = setup({
+    subscribeConfig: { title: "Haus", language: "de" },
+    date: () => new Date(2026, 11, 20, 14, 32, 5),
+    sendPush: async (subscription, payload, options) => {
+      calls.push({ subscription, payload: JSON.parse(payload), options });
+      return answer();
+    },
+  });
+  const tablet = createSubscription("web.push.apple.com");
+  const phone = createSubscription();
+  const appUrl = "https://nodered.example/push/";
+  await post(RED, "subscribe", { subscription: tablet, name: "Tablet", appUrl });
+  await post(RED, "subscribe", { subscription: phone, name: "Phone" });
+  const events = node.sent.length;
+
+  const sent = await post(RED, "test", { endpoint: tablet.endpoint });
+  assert.equal(sent.statusCode, 200);
+  assert.deepEqual(sent.body, { ok: true });
+  // Only the device that asked gets it, with the title and in the language of its page.
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].subscription.endpoint, tablet.endpoint);
+  assert.deepEqual(calls[0].payload, {
+    web_push: 8030,
+    notification: { title: "Haus", body: "Testnachricht (14:32:05)", tag: "web-push-test", navigate: appUrl },
+  });
+  assert.deepEqual(calls[0].options, {
+    TTL: 300,
+    urgency: "high",
+    vapidDetails: { subject: "mailto:admin@example.invalid", ...keys },
+    timeout: 15000,
+  });
+  // The device list shows that the way to the device works.
+  assert.equal(typeof (await configNode.store.get(tablet.endpoint)).lastSuccessAt, "string");
+  // A test is no change of a device: no flow hears of it.
+  assert.equal(node.sent.length, events);
+
+  // What the push service says when it refuses, in the words of msg.webPush.
+  answer = () => { throw Object.assign(new Error("Received unexpected response code"), { statusCode: 403, body: "detail from the push service" }); };
+  const refused = await post(RED, "test", { endpoint: phone.endpoint });
+  assert.equal(refused.statusCode, 502);
+  assert.deepEqual(refused.body, { error: "push service answered HTTP 403" });
+  assert.equal((await configNode.store.get(phone.endpoint)).failures, 1);
+  answer = () => { throw Object.assign(new Error("connect ECONNREFUSED 192.0.2.1:443"), { code: "ECONNREFUSED" }); };
+  assert.deepEqual((await post(RED, "test", { endpoint: phone.endpoint })).body, { error: "push service not reachable (ECONNREFUSED)" });
+
+  // A subscription that the push service gave up leaves the store, and flows hear of it.
+  answer = () => { throw Object.assign(new Error("gone"), { statusCode: 410 }); };
+  const { id } = await configNode.store.get(phone.endpoint);
+  const expired = await post(RED, "test", { endpoint: phone.endpoint });
+  assert.equal(expired.statusCode, 410);
+  assert.deepEqual(expired.body, { error: "subscription has expired", reason: "expired" });
+  assert.equal(await configNode.store.has(phone.endpoint), false);
+  assert.equal(node.sent.length, events + 1);
+  assert.deepEqual(node.sent.at(-1), {
+    topic: "unsubscribed",
+    payload: { name: "Phone", endpointHost: "fcm.googleapis.com", id },
+    subscription: { ...phone, name: "Phone" },
+  });
+
+  // A device the store does not have, and a request that names none.
+  const unknown = await post(RED, "test", { endpoint: phone.endpoint });
+  assert.equal(unknown.statusCode, 404);
+  assert.deepEqual(unknown.body, { error: "device is not registered", reason: "not-registered" });
+  assert.equal((await post(RED, "test", {})).statusCode, 400);
+  assert.equal((await call(RED.httpNode.find("POST", "/push/test"), createStreamRequest("null"))).statusCode, 400);
+  assert.equal((await call(RED.httpNode.find("POST", "/push/test"), createStreamRequest('"text"'))).statusCode, 400);
+  assert.equal(calls.length, 4);
+  assert.deepEqual(node.errors, []);
+  assert.deepEqual(configNode.errors, []);
+  // Nothing of the answers names an endpoint or a key.
+  const answers = JSON.stringify([sent.body, refused.body, expired.body, unknown.body]);
+  assert.equal(answers.includes("/fcm/send/"), false);
+  assert.equal(answers.includes(keys.privateKey), false);
+});
+
+test("the test notification speaks the language the browser asked the page in", async () => {
+  const bodies = [];
+  const { RED } = setup({
+    subscribeConfig: { title: "Home", language: "auto" },
+    date: () => new Date(2026, 11, 20, 7, 5, 9),
+    sendPush: async (subscription, payload) => { bodies.push(JSON.parse(payload).notification); return { statusCode: 201 }; },
+  });
+  const subscription = createSubscription();
+  await post(RED, "subscribe", { subscription });
+  await post(RED, "test", { endpoint: subscription.endpoint }, { "accept-language": "de-DE,de;q=0.9" });
+  await post(RED, "test", { endpoint: subscription.endpoint }, { "accept-language": "en-GB" });
+  await post(RED, "test", { endpoint: subscription.endpoint });
+  assert.deepEqual(bodies.map(({ title, body }) => [title, body]), [
+    ["Home", "Testnachricht (07:05:09)"],
+    ["Home", "Test notification (07:05:09)"],
+    ["Home", "Test notification (07:05:09)"],
+  ]);
+});
+
+test("a device may ask for five test notifications in five minutes", async () => {
+  let time = Date.UTC(2026, 11, 20, 12, 0, 0);
+  const calls = [];
+  const { RED, node } = setup({ now: () => time, sendPush: async (subscription) => { calls.push(subscription.endpoint); return { statusCode: 201 }; } });
+  const subscription = createSubscription();
+  const neighbour = createSubscription();
+  await post(RED, "subscribe", { subscription });
+  await post(RED, "subscribe", { subscription: neighbour });
+
+  for (let count = 1; count <= 5; count += 1) {
+    time += 10 * 1000;
+    assert.equal((await post(RED, "test", { endpoint: subscription.endpoint })).statusCode, 200, String(count));
+  }
+  const refused = await post(RED, "test", { endpoint: subscription.endpoint });
+  assert.equal(refused.statusCode, 429);
+  assert.deepEqual(refused.body, { error: "too many requests, try again later", reason: "too-many-requests" });
+  assert.equal(refused.headers["Retry-After"], "260");
+  assert.equal(calls.length, 5);
+  // Every device has its own five, and a refused request is not counted.
+  assert.equal((await post(RED, "test", { endpoint: neighbour.endpoint })).statusCode, 200);
+  time += 259 * 1000;
+  assert.equal((await post(RED, "test", { endpoint: subscription.endpoint })).statusCode, 429);
+  time += 1000;
+  assert.equal((await post(RED, "test", { endpoint: subscription.endpoint })).statusCode, 200);
+  assert.equal(calls.filter((endpoint) => endpoint === subscription.endpoint).length, 6);
+  // An attempt that the push service refused counts like one it accepted.
+  assert.deepEqual(node.warnings, []);
+});
+
+test("the routes for the name and the test only take JSON that the page itself sent", async () => {
+  const calls = [];
+  const { RED, configNode } = setup({ sendPush: async () => { calls.push(1); return { statusCode: 201 }; } });
+  const subscription = createSubscription();
+  await post(RED, "subscribe", { subscription, name: "Tablet" });
+
+  for (const [route, body] of [["rename", { endpoint: subscription.endpoint, name: "Other" }], ["test", { endpoint: subscription.endpoint }]]) {
+    assert.equal((await post(RED, route, body, { "content-type": "text/plain" })).statusCode, 415, route);
+    for (const site of ["cross-site", "same-site", "none"]) {
+      assert.equal((await post(RED, route, body, { "sec-fetch-site": site })).statusCode, 403, `${route} ${site}`);
+    }
+    assert.equal((await post(RED, route, body, { origin: "https://evil.example", host: "nodered.example" })).statusCode, 403, route);
+    // Larger than the app ever needs.
+    assert.equal((await post(RED, route, { ...body, padding: "x".repeat(9000) })).statusCode, 413, route);
+    assert.equal((await call(RED.httpNode.find("POST", `/push/${route}`), createStreamRequest("{not json"))).statusCode, 400, route);
+  }
+  assert.equal((await configNode.store.get(subscription.endpoint)).name, "Tablet");
+  assert.equal(calls.length, 0);
+
+  assert.equal((await post(RED, "rename", { endpoint: subscription.endpoint, name: "Other" }, { "sec-fetch-site": "same-origin" })).statusCode, 200);
+  assert.equal((await post(RED, "test", { endpoint: subscription.endpoint }, { "sec-fetch-site": "same-origin" })).statusCode, 200);
+  assert.equal(calls.length, 1);
+});
+
+test("a store that fails during a rename or a test is reported like any store failure", async () => {
+  const { RED, node, configNode } = setup({ sendPush: async () => ({ statusCode: 201 }) });
+  const subscription = createSubscription();
+  await post(RED, "subscribe", { subscription, name: "Tablet" });
+  await storeSettled(configNode);
+
+  const failure = Object.assign(new Error("EACCES: permission denied, open '/data/web-push/cfg-1.json'"), { code: "EACCES", syscall: "open" });
+  configNode.store.get = async () => { throw failure; };
+  const renamed = await post(RED, "rename", { endpoint: subscription.endpoint, name: "Other" });
+  assert.equal(renamed.statusCode, 500);
+  assert.deepEqual(renamed.body, { error: "name could not be stored" });
+  const tested = await post(RED, "test", { endpoint: subscription.endpoint });
+  assert.equal(tested.statusCode, 500);
+  assert.deepEqual(tested.body, { error: "test notification failed" });
+  assert.deepEqual(node.statusCalls.at(-1), { fill: "red", shape: "ring", text: "store error" });
+  // Once per cause, as for the other routes.
+  assert.deepEqual(node.errors, ["subscription store: EACCES: permission denied, open '/data/web-push/cfg-1.json'"]);
 });
 
 test("applies httpNodeMiddleware to every route", async () => {
