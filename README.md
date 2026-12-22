@@ -199,7 +199,7 @@ it, oldest first. For each device it shows:
 
 | Button | Effect |
 | --- | --- |
-| **Rename** | Gives the device another name, or none. The name stays when the device opens the page again. The page shows it to the device, which can change it there as well. |
+| **Rename** | Gives the device another name, or none. The name stays when the device opens the page again. The page shows it to the device, which can change it there as well. A device without a name is asked for one the next time it opens the page. |
 | **Send test** | Sends a test notification to this device only, without further attempts, and shows the answer of its push service. If the push service reports the subscription as gone, the device is removed. |
 | **Block** / **Unblock** | Nothing is sent to a blocked device. It stays in the list, and it cannot lift the block by opening the page or by unsubscribing. The page tells it that it is blocked. |
 | **Remove** | Deletes the device. When it opens the page again, it is asked for the registration code, or it subscribes again at once if no code is set. |
@@ -297,11 +297,20 @@ browser. The two other choices set one language for all devices. A node from a
 flow of an older version keeps the language it had.
 
 The page says what it is for and follows the light or dark colour scheme of
-the device. A device name entered there is stored with the subscription and
-shown in the device list and in the send results. It stays when the device
-opens the page again or when its browser renews the subscription. A subscribed
-device sees the name under which it is listed, also one that the device list
-of the config node gave it, and can change it on the page.
+the device.
+
+A new device has to enter a **device name** before it can enable
+notifications. On Android, Chrome, Edge and Samsung Internet tell the model of
+the device, and the page offers it as the name: `Pixel 7`, for example, or a
+code such as `SM-S911B` on many Samsung devices. iPhone, iPad, Firefox and
+computers tell no model, so the field is empty there and shows an example. The
+name is stored with the subscription and shown in the device list and in the
+send results. It stays when the device opens the page again or when its
+browser renews the subscription. A subscribed device sees the name under which
+it is listed, also one that the device list of the config node gave it, and
+can change it on the page. A device without a name, for example one that
+subscribed before version 0.9.0, keeps getting notifications, and the page
+asks it for a name.
 
 Unsubscribing on the open page takes effect on the device at once, also when
 Node-RED cannot be reached at that moment, for example because a tunnel is
@@ -334,7 +343,9 @@ The four `POST` routes take a JSON body and answer with JSON. `rename` and
 `test` name the device by the `endpoint` of its subscription, which only the
 device itself and its push service know. `subscribe` and `rename` answer with
 `{ "ok": true, "name": "..." }`, the name under which the device is listed;
-`name` is left out for a device without one. Refusals carry an `error` text
+`name` is left out for a device without one. It is the page that asks for a
+name: the routes also accept a device without one, so that a browser can renew
+its subscription on its own. Refusals carry an `error` text
 and, where the page shows its own message, a `reason`:
 
 | Status | Meaning |

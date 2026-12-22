@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.9.0 (2026-12-22)
+
+Every device gets a name, so that the device list says which one is which.
+
+### Changed
+
+- The page: a new device needs a name before it can enable notifications. The
+  field was optional until now, and devices without a name could hardly be told
+  apart in the device list.
+- On Android, Chrome, Edge and Samsung Internet tell the page the model of the
+  device. The page offers it as the name, for example `Pixel 7`. Samsung
+  devices often give a code such as `SM-S911B`. The name can be changed before
+  and after enabling.
+- iPhone, iPad, Firefox and computers tell no model. There the field is empty
+  and shows an example, such as `e.g. Anna’s iPhone`.
+- A device can change its name on the page, but no longer remove it. The device
+  list of the config node still can.
+
+### Updating
+
+- Nothing has to be done. Devices that are subscribed without a name keep
+  getting notifications. The page asks them for a name the next time they open
+  it.
+
 ## 0.8.0 (2026-12-22)
 
 The first version on npm.

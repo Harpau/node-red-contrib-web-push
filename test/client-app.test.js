@@ -14,8 +14,9 @@ function page(overrides = {}) {
   return { title: "Haus", language: "de", publicKey: createVapidKeys().publicKey, ...overrides };
 }
 
-const accept = () => [201, { ok: true }];
-const refresh = () => [200, { ok: true }];
+const NAME = "Tablet";
+const accept = () => [201, { ok: true, name: NAME }];
+const refresh = () => [200, { ok: true, name: NAME }];
 const blocked = () => [403, { error: "device is blocked", reason: "blocked" }];
 const codeRequired = () => [403, { error: "registration code required", reason: "code-required" }];
 // Where the page keeps the endpoint of a subscription it gave up: one that a
@@ -176,6 +177,7 @@ test("the page follows the colour scheme of the device", () => {
     assert.ok(contrast(c["--on-accent"], c["--accent"]) >= 4.5, `${scheme}: button text`);
     assert.ok(contrast(c["--quiet"], c["--page"]) >= 4.5, `${scheme}: text of the second button`);
     assert.ok(contrast(c["--text"], c["--field"]) >= 7, `${scheme}: text in a field`);
+    assert.ok(contrast(c["--muted"], c["--field"]) >= 4.5, `${scheme}: example in a field`);
     assert.ok(contrast(c["--accent"], c["--page"]) >= 3, `${scheme}: button against the page`);
     assert.ok(contrast(c["--field-border"], c["--page"]) >= 3, `${scheme}: outline of a field`);
   }
@@ -204,6 +206,7 @@ test("with a registration code the page asks for it before anything else", async
   assert.deepEqual(app.view(), { status: texts.disabled, hint: "", enable: true, disable: false, test: false, name: true, saveName: false, code: true });
 
   // No code: nothing is sent and the browser is not asked for permission.
+  app.element("name").value = NAME;
   await app.element("enable").click();
   assert.equal(app.view().hint, texts.codeMissing);
   assert.equal(app.element("code").focused, true);
@@ -228,7 +231,7 @@ test("with a registration code the page asks for it before anything else", async
 
 test("a known device refreshes its entry without code or questions", async () => {
   const subscription = createBrowserSubscription();
-  const app = await openPage({ page: page({ codeRequired: true }), subscription, permission: "granted", respond: () => [200, { ok: true }] });
+  const app = await openPage({ page: page({ codeRequired: true }), subscription, permission: "granted", respond: refresh });
   assert.deepEqual(app.state.requests.map(({ path, body }) => [path, Object.keys(body)]), [["subscribe", ["subscription", "appUrl"]]]);
   assert.equal(app.state.requests[0].body.subscription.endpoint, subscription.endpoint);
   assert.deepEqual(app.view(), { status: texts.enabled, hint: "", enable: false, disable: true, test: true, name: true, saveName: false, code: false });
@@ -245,6 +248,7 @@ test("a device the server no longer knows is asked for the code", async () => {
   });
   assert.deepEqual(app.view(), { status: texts.disabled, hint: texts.reasons["code-required"], enable: true, disable: false, test: false, name: true, saveName: false, code: true });
 
+  app.element("name").value = NAME;
   app.element("code").value = CODE;
   await app.element("enable").click();
   assert.equal(app.state.requests[1].body.code, CODE);
@@ -254,6 +258,7 @@ test("a device the server no longer knows is asked for the code", async () => {
 test("the server's answer to an unexpected code request shows the field", async () => {
   const answers = [[403, { error: "registration code required", reason: "code-required" }]];
   const app = await openPage({ page: page({ codeRequired: false }), respond: () => answers.shift() });
+  app.element("name").value = NAME;
   await app.element("enable").click();
   assert.deepEqual(app.view(), { status: texts.disabled, hint: texts.reasons["code-required"], enable: true, disable: false, test: false, name: true, saveName: false, code: true });
 });
@@ -269,6 +274,7 @@ test("other refusals are shown and leave the device unsubscribed", async () => {
 
   for (const reason of ["code-locked", "rate-limited"]) {
     const app = await openPage({ page: page({ codeRequired: true }), respond: () => [429, { error: "try again later", reason }] });
+    app.element("name").value = NAME;
     app.element("code").value = CODE;
     await app.element("enable").click();
     assert.equal(app.view().hint, texts.reasons[reason], reason);
@@ -277,6 +283,7 @@ test("other refusals are shown and leave the device unsubscribed", async () => {
 
   // A reason the page has no text for falls back to the server's message.
   const unknown = await openPage({ page: page(), respond: () => [400, { error: "something else", reason: "constructor" }] });
+  unknown.element("name").value = NAME;
   await unknown.element("enable").click();
   assert.equal(unknown.view().hint, `${texts.failed} something else`);
 });
@@ -416,6 +423,7 @@ test("a browser with an unknown push service learns why it is refused", async ()
     page: page(),
     respond: () => [400, { error: "subscription endpoint is not a known push service", reason: "unknown-push-service" }],
   });
+  app.element("name").value = NAME;
   await app.element("enable").click();
   assert.equal(app.view().hint, texts.reasons["unknown-push-service"]);
   assert.equal(app.view().enable, true);
@@ -427,6 +435,7 @@ test("blocked notifications are reported instead of asked for again", async () =
   assert.equal(blocked.view().enable, false);
 
   const refused = await openPage({ page: page(), grant: "denied", respond: accept });
+  refused.element("name").value = NAME;
   await refused.element("enable").click();
   assert.equal(refused.view().status, texts.denied);
   assert.equal(refused.state.requests.length, 0);
@@ -508,9 +517,8 @@ test("when the browser wants a tap for the new subscription, the page asks for o
   await later.element("enable").click();
   assert.equal(later.state.requests.length, 1);
   const [{ body }] = later.state.requests;
-  // No code, and an empty name: the server keeps the name of the entry it replaces.
-  assert.deepEqual(Object.keys(body), ["subscription", "name", "appUrl", "replaces"]);
-  assert.equal(body.name, "");
+  // No code and no name: the server keeps the name of the entry it replaces.
+  assert.deepEqual(Object.keys(body), ["subscription", "appUrl", "replaces"]);
   assert.equal(body.replaces, old.endpoint);
   assert.deepEqual(later.view(), { status: texts.enabled, hint: "", enable: false, disable: true, test: true, name: true, saveName: false, code: false });
   assert.equal(later.storage.items.size, 0);
@@ -522,6 +530,7 @@ test("a renewal that the server cannot match needs the code like a new device", 
   const app = await openPage({ page: page({ codeRequired: true }), subscription: subscriptionOfOldKey(), permission: "granted", respond: () => answers.shift() });
   assert.deepEqual(app.view(), { status: texts.disabled, hint: texts.reasons["code-required"], enable: true, disable: false, test: false, name: true, saveName: false, code: true });
   assert.equal(app.storage.items.size, 0);
+  app.element("name").value = NAME;
   app.element("code").value = CODE;
   await app.element("enable").click();
   assert.deepEqual(Object.keys(app.state.requests[1].body), ["subscription", "name", "appUrl", "code"]);
@@ -541,7 +550,10 @@ test("a renewal that the server cannot match needs the code like a new device", 
   assert.equal(tapped.state.requests[0].body.replaces, old.endpoint);
   assert.deepEqual(tapped.view(), { status: texts.disabled, hint: texts.reasons["code-required"], enable: true, disable: false, test: false, name: true, saveName: false, code: true });
   assert.equal(tapped.storage.items.size, 0);
-  // From here on the code is needed before anything is sent.
+  // From here on a name and the code are needed before anything is sent.
+  await tapped.element("enable").click();
+  assert.equal(tapped.view().hint, texts.nameMissing);
+  tapped.element("name").value = NAME;
   await tapped.element("enable").click();
   assert.equal(tapped.view().hint, texts.codeMissing);
   assert.equal(tapped.state.requests.length, 1);
@@ -669,14 +681,137 @@ test("a subscribed device sees the name the server has for it and can change it"
   assert.equal(app.state.requests[2].body.name, "Flur");
   assert.equal(app.view().hint, texts.nameSaved);
 
-  // An empty field takes the name away.
-  await app.element("name").type("   ");
-  assert.equal(app.view().saveName, true);
-  answers.push([200, { ok: true }]);
-  await app.element("save-name").click();
-  assert.equal(app.state.requests[3].body.name, "   ");
-  assert.equal(app.element("name").value, "");
-  assert.equal(app.view().saveName, false);
+  // An empty field is not saved: the page asks for a name, and the server keeps the old one.
+  for (const save of [() => app.element("save-name").click(), () => app.element("name").press("Enter")]) {
+    app.element("name").focused = false;
+    await app.element("name").type("   ");
+    assert.equal(app.view().saveName, true);
+    await save();
+    assert.equal(app.view().hint, texts.nameMissing);
+    assert.equal(app.element("name").focused, true);
+    assert.equal(app.state.requests.length, 3);
+    assert.equal(app.element("save-name").disabled, false);
+  }
+});
+
+test("a new device needs a name before anything else", async () => {
+  const app = await openPage({ page: page({ codeRequired: true }), respond: accept });
+  for (const empty of ["", "   "]) {
+    app.element("name").focused = false;
+    app.element("name").value = empty;
+    app.element("code").value = CODE;
+    await app.element("enable").click();
+    assert.deepEqual(app.view(), { status: texts.disabled, hint: texts.nameMissing, enable: true, disable: false, test: false, name: true, saveName: false, code: true });
+    assert.equal(app.element("name").focused, true);
+    assert.equal(app.state.requests.length, 0);
+    assert.equal(app.state.permissionRequests, 0);
+  }
+
+  app.element("name").value = NAME;
+  await app.element("enable").click();
+  assert.equal(app.state.requests[0].body.name, NAME);
+  assert.equal(app.view().status, texts.enabled);
+  assert.equal(app.view().hint, "");
+});
+
+/** The part of `navigator` with which browsers based on Chromium tell about the device. */
+function chromiumOn(model) {
+  return {
+    userAgentData: {
+      getHighEntropyValues: async (hints) => ({ mobile: true, platform: "Android", ...([...hints].includes("model") && { model }) }),
+    },
+  };
+}
+
+test("the model of an Android device is offered as its name", async () => {
+  const app = await openPage({ page: page(), navigator: chromiumOn("Pixel 7"), respond: (path, body) => [201, { ok: true, name: body.name }] });
+  assert.equal(app.element("name").value, "Pixel 7");
+  assert.equal(app.element("name").placeholder, texts.nameExample);
+  await app.element("enable").click();
+  assert.equal(app.state.requests[0].body.name, "Pixel 7");
+  assert.equal(app.view().status, texts.enabled);
+
+  // It is only offered: another name goes first, also after a refusal.
+  const answers = [codeRequired(), [201, { ok: true, name: "Küche" }]];
+  const own = await openPage({ page: page(), navigator: chromiumOn("SM-S911B"), respond: () => answers.shift() });
+  own.element("name").value = "Küche";
+  await own.element("enable").click();
+  assert.equal(own.element("name").value, "Küche");
+  own.element("code").value = CODE;
+  await own.element("enable").click();
+  assert.deepEqual(own.state.requests.map(({ body }) => body.name), ["Küche", "Küche"]);
+
+  // A device that has a name keeps it, on a visit and with a new subscription.
+  for (const subscription of [createBrowserSubscription(), subscriptionOfOldKey()]) {
+    const known = await openPage({ page: page(), subscription, permission: "granted", navigator: chromiumOn("Pixel 7"), respond: refresh });
+    assert.equal(known.element("name").value, NAME);
+    assert.equal("name" in known.state.requests[0].body, false);
+    assert.equal(known.view().saveName, false);
+  }
+  const renewed = await openPage({
+    page: page(),
+    subscription: subscriptionOfOldKey(),
+    permission: "granted",
+    subscribeNeedsTap: true,
+    navigator: chromiumOn("Pixel 7"),
+    respond: refresh,
+  });
+  assert.equal(renewed.view().name, false);
+  await renewed.element("enable").click();
+  assert.equal("name" in renewed.state.requests[0].body, false);
+  assert.equal(renewed.element("name").value, NAME);
+});
+
+test("where the browser tells no model, the field is empty and shows an example", async () => {
+  const silent = [
+    {},
+    chromiumOn(""),
+    chromiumOn(undefined),
+    { userAgentData: {} },
+    { userAgentData: { getHighEntropyValues: async () => { throw new Error("NotAllowedError"); } } },
+  ];
+  for (const [index, navigator] of silent.entries()) {
+    const app = await openPage({ page: page(), navigator, respond: accept });
+    assert.equal(app.element("name").value, "", String(index));
+    assert.equal(app.element("name").placeholder, texts.nameExample, String(index));
+    assert.equal(app.view().enable, true, String(index));
+  }
+
+  const iphone = { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X)", platform: "iPhone", standalone: true };
+  const ipad = { userAgent: "Mozilla/5.0 (iPad; CPU OS 18_7 like Mac OS X)", platform: "iPad", standalone: true };
+  // How an iPad presents itself unless it is told otherwise.
+  const ipadAsMac = { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", platform: "MacIntel", maxTouchPoints: 5, standalone: true };
+  const mac = { ...ipadAsMac, maxTouchPoints: 0, standalone: undefined };
+  for (const [navigator, language, example] of [
+    [iphone, "de", "z. B. iPhone Anna"],
+    [iphone, "en", "e.g. Anna’s iPhone"],
+    [ipad, "de", "z. B. iPad Anna"],
+    [ipadAsMac, "en", "e.g. Anna’s iPad"],
+    [mac, "de", TEXTS.de.nameExample],
+  ]) {
+    const app = await openPage({ page: page({ language }), navigator, respond: accept });
+    assert.equal(app.element("name").placeholder, example);
+    assert.equal(app.element("name").value, "");
+    assert.equal(app.view().hint, "");
+  }
+});
+
+test("a device that is subscribed without a name is asked for one", async () => {
+  const unnamed = () => [200, { ok: true }];
+  for (const [navigator, offered] of [[{}, ""], [chromiumOn("Pixel 7"), "Pixel 7"]]) {
+    const answers = [unnamed()];
+    const app = await openPage({ page: page(), subscription: createBrowserSubscription(), permission: "granted", navigator, respond: () => answers.shift() });
+    // It stays subscribed, and a name to start with can be saved at once.
+    assert.deepEqual(app.view(), { status: texts.enabled, hint: texts.nameMissing, enable: false, disable: true, test: true, name: true, saveName: offered !== "", code: false });
+    assert.equal(app.element("name").value, offered);
+
+    await app.element("name").type("Küche");
+    answers.push([200, { ok: true, name: "Küche" }]);
+    await app.element("save-name").click();
+    assert.equal(app.state.requests[1].body.name, "Küche");
+    assert.equal(app.view().hint, texts.nameSaved);
+    assert.equal(app.view().saveName, false);
+  }
 });
 
 test("the name of a new registration comes back the way the server stored it", async () => {
@@ -687,13 +822,6 @@ test("the name of a new registration comes back the way the server stored it", a
   await app.element("enable").click();
   assert.equal(app.element("name").value, "Tablet");
   assert.deepEqual(app.view(), { status: texts.enabled, hint: "", enable: false, disable: true, test: true, name: true, saveName: false, code: false });
-
-  // A device the server already knew keeps its name when the field was left empty.
-  const known = await openPage({ page: page(), respond: () => [200, { ok: true, name: "Old name" }] });
-  await known.element("enable").click();
-  assert.equal(known.state.requests[0].body.name, "");
-  assert.equal(known.element("name").value, "Old name");
-  assert.equal(known.view().saveName, false);
 
   // After disabling, the field keeps the name for the next registration.
   const answers = [[200, { ok: true, name: "Tablet" }], [200, { ok: true }], [201, { ok: true, name: "Tablet" }]];

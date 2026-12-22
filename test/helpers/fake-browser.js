@@ -18,6 +18,7 @@ function createElement(hidden, gesture) {
     disabled: false,
     textContent: "",
     value: "",
+    placeholder: "",
     focused: false,
     addEventListener(type, listener) {
       listeners.set(type, listener);
@@ -51,7 +52,9 @@ function createElement(hidden, gesture) {
 function parseElements(html, gesture) {
   const elements = new Map();
   for (const [, before, id, after] of html.matchAll(/<[a-z0-9]+\b([^>]*)\bid="([^"]+)"([^>]*)>/g)) {
-    elements.set(id, createElement(/(^|\s)hidden(\s|$)/.test(`${before} ${after}`), gesture));
+    const element = createElement(/(^|\s)hidden(\s|$)/.test(`${before} ${after}`), gesture);
+    element.placeholder = after.match(/\bplaceholder="([^"]*)"/)?.[1] ?? "";
+    elements.set(id, element);
   }
   const config = html.match(/<script id="web-push-config" type="application\/json">([\s\S]*?)<\/script>/);
   elements.get("web-push-config").textContent = config[1];
@@ -97,6 +100,7 @@ function jsonResponse(status, body) {
  * `[status, body]` or throws like a failed fetch. `storage` is what an
  * earlier visit left behind; `null` stands for a browser without storage.
  * With `subscribeNeedsTap` the browser only subscribes during a click.
+ * `navigator` is what the browser says about itself and its device.
  */
 async function openPage({
   page,
@@ -106,6 +110,7 @@ async function openPage({
   respond,
   storage = createStorage(),
   subscribeNeedsTap = false,
+  navigator = {},
 }) {
   const gesture = { active: false };
   const elements = parseElements(renderIndexHtml(page), gesture);
@@ -154,6 +159,7 @@ async function openPage({
       platform: "test",
       maxTouchPoints: 0,
       serviceWorker: { register: async () => registration, ready: Promise.resolve(registration) },
+      ...navigator,
     },
     Notification,
     fetch: async (path, options) => {

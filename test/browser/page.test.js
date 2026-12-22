@@ -78,7 +78,13 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
     await tablet.visit();
     const fields = ["name-label", "code-label", "enable"];
     assert.deepEqual(await tablet.view(), { status: en.disabled, hint: "", offers: fields });
+    // A computer tells no model: the field is empty and shows an example.
+    assert.equal(await tablet.page.inputValue("#name"), "");
+    assert.equal(await tablet.page.getAttribute("#name", "placeholder"), en.nameExample);
 
+    await tablet.page.click("#enable");
+    await eventually(tablet.view, { status: en.disabled, hint: en.nameMissing, offers: fields });
+    assert.equal(await tablet.page.evaluate(() => document.activeElement.id), "name");
     await tablet.page.fill("#name", "Hall tablet");
     await tablet.page.click("#enable");
     await eventually(tablet.view, { status: en.disabled, hint: en.codeMissing, offers: fields });
@@ -159,6 +165,7 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
     assert.deepEqual(page, { language: "de", dark: true, lightText: true });
 
     // With the server at hand, unsubscribing needs no second visit.
+    await phone.page.fill("#name", "Handy Anna");
     await phone.page.fill("#code", CODE);
     await phone.page.click("#enable");
     await eventually(async () => (await phone.view()).status, de.enabled);
@@ -167,6 +174,38 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
     await eventually(phone.view, { status: de.disabled, hint: "", offers: ["name-label", "code-label", "enable"] });
     // The page shows this as soon as the browser has given the subscription up, and tells the server after that.
     await eventually(() => instance.stored(), []);
+    assert.deepEqual(phone.problems, []);
+  });
+
+  await t.test("an Android device is offered its model as the name, and a device without a name is asked for one", async () => {
+    const phone = await newDevice({ locale: "de-DE" });
+    // What Chrome says on an Android phone. The user agent no longer names the model.
+    const session = await phone.context.newCDPSession(phone.page);
+    await session.send("Emulation.setUserAgentOverride", {
+      userAgent: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36",
+      acceptLanguage: "de-DE",
+      userAgentMetadata: { platform: "Android", platformVersion: "16.0.0", architecture: "", model: "Pixel 7", mobile: true },
+    });
+    await phone.visit();
+    assert.equal(await phone.page.inputValue("#name"), "Pixel 7");
+    await phone.page.fill("#code", CODE);
+    await phone.page.click("#enable");
+    await eventually(phone.view, { status: de.enabled, hint: "", offers: ["name-label", "test", "disable"] });
+    assert.deepEqual(instance.stored().map(({ name }) => name), ["Pixel 7"]);
+
+    // As for a device that subscribed before a name was needed.
+    const answer = await instance.request({
+      method: "POST",
+      path: "/push/rename",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ endpoint: phone.subscriptions[0].endpoint, name: "" }),
+    });
+    assert.deepEqual(answer.json(), { ok: true });
+    await phone.visit();
+    assert.deepEqual(await phone.view(), { status: de.enabled, hint: de.nameMissing, offers: ["name-label", "save-name", "test", "disable"] });
+    await phone.page.click("#save-name");
+    await eventually(async () => (await phone.view()).hint, de.nameSaved);
+    assert.deepEqual(instance.stored().map(({ name }) => name), ["Pixel 7"]);
     assert.deepEqual(phone.problems, []);
   });
 
