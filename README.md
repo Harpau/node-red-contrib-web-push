@@ -57,11 +57,18 @@ time and the target device.
 
 ## Installation
 
+In the Node-RED editor: open *Menu → Manage palette → Install*, search for
+`@compeso/node-red-contrib-web-push` and click **install**. The nodes appear
+in the palette at once.
+
+Or on the command line, in the user directory of Node-RED (usually
+`~/.node-red`):
+
 ```bash
 npm install @compeso/node-red-contrib-web-push
 ```
 
-Restart Node-RED after installation so the new nodes appear in the palette.
+Restart Node-RED afterwards so that the new nodes appear in the palette.
 
 ## Quick start
 
