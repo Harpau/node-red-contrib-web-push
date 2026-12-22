@@ -1,6 +1,6 @@
 # Veroeffentlichung auf npm
 
-0.8.0 ist seit dem 2026-12-22 die erste Version auf npm. Alle frueheren tragen im Changelog den Zusatz `not published to npm`. Was wirklich auf npm liegt, zeigt `npm view @compeso/node-red-contrib-web-push versions`. Jede Veroeffentlichung braucht eine ausdrueckliche Freigabe (AGENTS.md, Nicht-Ziele).
+0.8.0 ist seit dem 2026-12-22 die erste Version auf npm. Alle frueheren und jede spaeter uebersprungene (bisher 0.9.0) tragen im Changelog den Zusatz `not published to npm`. Was wirklich auf npm liegt, zeigt `npm view @compeso/node-red-contrib-web-push versions`. Jede Veroeffentlichung braucht eine ausdrueckliche Freigabe (AGENTS.md, Nicht-Ziele).
 
 ## Stand
 
@@ -13,11 +13,11 @@
 0.8.0 hat der Projektinhaber am 2026-12-22 selbst veroeffentlicht und danach auf https://flows.nodered.org/add/node in die [Flow Library](https://flows.nodered.org/node/@compeso/node-red-contrib-web-push) eingetragen. Der Workflow konnte das nicht uebernehmen, weil er sich erst fuer ein Paket einrichten laesst, das es auf npm schon gibt.
 
 - Das GitHub-Repository ist seitdem oeffentlich. Waere es wieder privat, fuehrten die Links der npm-Seite (Repository, Issues, Homepage) fuer alle anderen ins Leere, und npm erzeugte fuer spaetere Versionen keinen Herkunftsnachweis (Provenance).
-- npm zeigt neben 0.8.0 eine Version `0.0.0-stage`. Das ist der Platzhalter, den npm anlegt, wenn ein neues Paket zur Freigabe bereitgestellt wird; er enthaelt nur einen Hinweistext. `latest` zeigt auf 0.8.0, eine Installation ohne Versionsangabe bekommt also das Paket.
+- npm zeigt neben 0.8.0 eine Version `0.0.0-stage`. Das ist der Platzhalter, den npm anlegt, wenn ein neues Paket zur Freigabe bereitgestellt wird; er enthaelt nur einen Hinweistext. `latest` zeigt auf die zuletzt freigegebene Version, eine Installation ohne Versionsangabe bekommt also das Paket.
 
-## Vor der zweiten Version: den Workflow einrichten
+## Erledigt: den Workflow auf npm einrichten
 
-Auf npmjs.com in den Einstellungen des Pakets unter "Trusted Publisher" GitHub Actions waehlen und eintragen:
+Der Workflow hat am 2026-12-22 mit 0.10.0 zum ersten Mal eine Version bereitgestellt. Dafuer ist auf npmjs.com in den Einstellungen des Pakets unter "Trusted Publisher" GitHub Actions gewaehlt. Muss die Verbindung neu angelegt werden, gelten diese Werte:
 
 | Feld | Wert |
 | --- | --- |
@@ -27,11 +27,11 @@ Auf npmjs.com in den Einstellungen des Pakets unter "Trusted Publisher" GitHub A
 | Environment name | leer |
 | Allowed actions | nichts zusaetzlich ankreuzen; `npm stage publish` ist immer erlaubt |
 
-Erst einrichten, wenn die naechste Version ansteht: Eine neue Verbindung verfaellt, wenn sie nicht innerhalb von zwei Tagen zum ersten Mal benutzt wird.
+Eine neue Verbindung verfaellt, wenn sie nicht innerhalb von zwei Tagen zum ersten Mal benutzt wird.
 
 ## Jede weitere Version
 
-1. Version in `package.json` und `package-lock.json` setzen (`npm version --no-git-tag-version <version>`), im Changelog einen Eintrag `## <version> (JJJJ-MM-TT)` ohne Zusatz schreiben, beides ueber einen Pull Request auf main bringen.
+1. Version in `package.json` und `package-lock.json` setzen (`npm version --no-git-tag-version <version>`), im Changelog einen Eintrag `## <version> (JJJJ-MM-TT)` ohne Zusatz schreiben, beides ueber einen Pull Request auf main bringen. Eine Version, die nie auf npm war, bekommt dabei den Zusatz `not published to npm`.
 2. Auf GitHub unter Actions den Workflow "Release" auf main starten und die Version zur Bestaetigung eintippen.
 3. Auf npmjs.com unter "Staged Packages" den Inhalt pruefen und die Version mit dem zweiten Faktor freigeben oder verwerfen. Erst die Freigabe macht sie oeffentlich.
 4. In der Flow Library auf der Seite des Pakets "request refresh" waehlen (nur angemeldet sichtbar).

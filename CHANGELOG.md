@@ -33,7 +33,7 @@ the screen before anyone read them.
 - Behind a reverse proxy that lets only single paths of the page through, the
   new route has to be added.
 
-## 0.9.0 (2026-12-22)
+## 0.9.0 (2026-12-22, not published to npm)
 
 Every device gets a name, so that the device list says which one is which.
 
