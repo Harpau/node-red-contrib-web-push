@@ -165,7 +165,8 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
     assert.equal(instance.stored().length, 1);
     await phone.page.click("#disable");
     await eventually(phone.view, { status: de.disabled, hint: "", offers: ["name-label", "code-label", "enable"] });
-    assert.deepEqual(instance.stored(), []);
+    // The page shows this as soon as the browser has given the subscription up, and tells the server after that.
+    await eventually(() => instance.stored(), []);
     assert.deepEqual(phone.problems, []);
   });
 
