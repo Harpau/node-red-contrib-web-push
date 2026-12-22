@@ -1,5 +1,80 @@
 # Changelog
 
+## 0.8.0 (2026-12-22, not published to npm)
+
+Fewer lost notifications and fewer surprises: a tap can lead to a page of your
+choice for every send node at once, a notification survives a short failure of
+the network or of a push service, further push services are allowed by name,
+and the subscribe node says when its path is taken. Existing subscriptions,
+keys and flows keep working. Only who had switched on push services other than
+the known ones has to do something, see "Updating".
+
+### Added
+
+- `web-push config`: **Click URL** sets where a tap on a notification leads
+  when neither `msg.payload.url` nor the send node names a target. Test
+  notifications lead to the same place. With an empty field a tap opens the
+  subscription page, as before.
+- A click URL may be a path such as `/dashboard`: in the config node, in the
+  send node and in `msg.payload.url`. A path belongs to the host name under
+  which the device opened the subscription page.
+- `web-push send`: a notification that fails for a passing reason is tried
+  again up to two times within a minute. That is when a push service is
+  overloaded (`429`) or has an error of its own (`5xx`), when it does not
+  answer in time, and when the network has no way to it.
+  - Only the devices concerned get another attempt. A pause that a push
+    service asks for (`Retry-After`) is respected, and the TTL counts from the
+    first attempt.
+  - Results have the new field `attempts` if it took more than one, and the
+    status shows for example `retrying 2` meanwhile.
+  - An older message is not repeated once a newer one with the same tag or
+    topic got through. Its result then says `replaced by a newer message`.
+- `web-push subscribe`: the node notices when somebody else answers under its
+  path. It then shows `path already in use` in red, and the log names the
+  other node or the Node-RED editor. Until now the node was green while nobody
+  could reach the page. The dialog warns as soon as a path is typed that
+  another node uses.
+- The page says when the push service of a browser is not allowed (reason
+  `unknown-push-service`), and the log names the host of that service, at most
+  once per hour.
+
+### Changed
+
+- `web-push config`: **Push services** takes the place of **Endpoints**. It
+  names further push services by their host, next to the ones of the known
+  browsers, and every other host stays blocked. The old switch let any host
+  in, also those inside your own network.
+- `web-push send`: a message whose notification has to be repeated leaves the
+  node up to about a minute later.
+- `endpointHost` in results, events and lists, the device list and the log
+  name the port of a push service as well, unless it is 443. That is how
+  **Push services** expects it.
+- The dialogs mark a click URL that is neither an address nor a path, and a
+  push service that is no host name, and say what the field expects.
+
+### Fixed
+
+- The page: switching notifications off works when the server cannot be
+  reached. It takes effect on the device at once, and the server learns of it
+  when the page is opened again. Until now the device stayed subscribed and
+  the page showed an error.
+- `POST <path>/unsubscribe` and the field `replaces` of `POST <path>/subscribe`
+  find a device in every spelling of its endpoint.
+- `web-push send`: `true` and `false` as `msg.payload` become the text of the
+  notification, like a number. Until now they were an error.
+- An HTTP In node with the same path took the page along when it was changed
+  or removed. The page now returns with the same deploy.
+
+### Updating
+
+- If **Allow push services other than the known browser services** was
+  switched on: open the config node, enter the host names of your push
+  services under **Push services** and deploy. Until then the devices of such
+  a service get nothing, and the log says so when Node-RED starts.
+- If it was off, nothing has to be done. Opening a config node and closing it
+  with **Update** leaves something to deploy, because the node gains the new
+  fields. That is harmless.
+
 ## 0.7.1 (2026-12-21, not published to npm)
 
 ### Fixed

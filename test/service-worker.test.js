@@ -116,6 +116,24 @@ test("a tap focuses the open window of the target or opens it", async () => {
   assert.deepEqual(closed.state.opened, [target, SCOPE, SCOPE]);
 });
 
+test("a tap completes a click target that is only a path", async () => {
+  // What the send node sends to a subscription that names no page of its own.
+  const message = messageFor({ body: "Smoke", url: "/dashboard?room=2" });
+  assert.equal(JSON.parse(message).web_push, undefined, "without a full address no browser may open it on its own");
+
+  let focused = 0;
+  const target = "https://nodered.example/dashboard?room=2";
+  const worker = start({ windows: [{ url: target, focus() { focused += 1; } }] });
+  const other = start();
+  for (const each of [worker, other]) {
+    await each.push(message);
+    await each.dispatch("notificationclick", { notification: { data: each.state.shown[0].options.data, close() {} } });
+  }
+  assert.equal(focused, 1);
+  assert.deepEqual(worker.state.opened, []);
+  assert.deepEqual(other.state.opened, [target]);
+});
+
 test("a renewed subscription replaces the old one on the server", async () => {
   const old = createSubscription();
   const next = createSubscription();

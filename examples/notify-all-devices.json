@@ -13,7 +13,8 @@
     "subject": "",
     "publicKey": "",
     "maxSubscriptions": 20,
-    "allowAnyEndpoint": false
+    "clickUrl": "",
+    "pushServices": ""
   },
   {
     "id": "a1f0c2d3e4b5a603",

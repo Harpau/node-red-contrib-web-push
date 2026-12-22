@@ -6,6 +6,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
+const { isAnsweredByEditor } = require("../../lib/http-routes");
 const { createSubscription } = require("../helpers/fixtures");
 const { APP_TITLE, findNodeRed, startNodeRed } = require("../helpers/node-red-instance");
 
@@ -548,11 +549,13 @@ for (const store of CONTEXT_STORES) {
     // Title from msg.heading, click URL from flow.pushUrl, icon from the
     // environment variable WEB_PUSH_TEST_ICON of the tab.
     assert.deepEqual(await send({ heading: "From the message", url: "https://nodered.example/ui/" }), built);
+    // A path is enough: it belongs to the server that each device registered with.
+    assert.deepEqual(await send({ heading: "From the message", url: "/dashboard" }), built);
     // What the message brings is read for each message.
     assert.deepEqual(await send({ heading: { text: "no text" }, url: "https://nodered.example/ui/" }), refused("notification title must be a string"));
     assert.deepEqual(await send({ url: "https://nodered.example/ui/" }), refused("notification title is missing"));
     // So is the context: the flow stored this value a moment before.
-    assert.deepEqual(await send({ heading: "From the message", url: "not an address" }), refused("notification url must be an absolute URL"));
+    assert.deepEqual(await send({ heading: "From the message", url: "not an address" }), refused("notification url must be an absolute URL or a path such as /dashboard"));
     // A context value that is not set is no click URL, and the page of each device takes its place.
     assert.deepEqual(await send({ heading: "From the message" }), built);
 
@@ -660,4 +663,150 @@ test("real Node-RED: the app is served below httpNodeRoot, at the address that t
   const settings = (await instance.request({ path: "/settings", headers: { Accept: "application/json" } })).json();
   assert.equal(`${settings.httpNodeRoot.replace(/\/+$/, "")}/push/`, "/api/push/");
   assert.doesNotMatch(instance.output(), /\[error\]/);
+});
+
+// Paths that a page cannot have, because Node-RED itself answers at least one
+// of its addresses, and paths that are free. Which is which follows from
+// lib/http-routes.js, and the test compares that with the answers of the
+// installed version.
+const PATHS_OF_THE_EDITOR = [
+  "flows", "Flows", "flows/state", "flow", "flow/x", "nodes", "nodes/x", "nodes/x/y", "nodes/messages", "plugins", "plugins/messages",
+  "settings", "settings/user", "settings/user/keys", "diagnostics", "context/global", "context/flow", "context/flow/x", "context/node",
+  "auth/login", "icons", "icons/x", "icons/x/y", "resources/x", "resources/x/y", "theme", "projects", "projects/x", "locales", "locales/x",
+  "library/x", "library/x/y", "credentials/x",
+];
+const FREE_PATHS = [
+  "flowsheet", "settings/x", "auth", "context", "resources", "theme/x", "library", "credentials", "my/flows", "web-push", "webpush-admin",
+  "ui", "dashboard", "red", "vendor", "types",
+];
+
+for (const adminRoot of ["", "/admin"]) {
+  test(`real Node-RED: the paths that the editor answers itself are known, editor at "${adminRoot || "/"}"`, { skip, timeout: 120_000 }, async (t) => {
+    const instance = await startNodeRed({ redJs, extraSettings: adminRoot ? `httpAdminRoot: "${adminRoot}",` : "" });
+    t.after(() => instance.stop());
+    const RED = { settings: adminRoot ? { httpAdminRoot: adminRoot } : {} };
+
+    for (const root of new Set(["", adminRoot])) {
+      const answered = [];
+      const known = [];
+      for (const name of [...PATHS_OF_THE_EDITOR, ...FREE_PATHS]) {
+        // The addresses of a page: with and without the slash, and its files.
+        const addresses = [`${root}/${name}`, ...GET_ROUTES.map((route) => `${root}/${name}${route.slice("/push".length)}`)];
+        const answers = await Promise.all(addresses.map((address) => instance.request({ path: address, headers: { Accept: "text/html" } })));
+        // What nobody answers ends in the 404 page of Express. For the folders
+        // of its own files, such as "/red", Node-RED adds the slash at the end,
+        // and that leads to the page.
+        const isFree = ({ status, text, headers }, index) => (status === 404 && text.includes("Cannot GET"))
+          || (status === 301 && headers.location === `${addresses[index]}/`);
+        if (!answers.every(isFree)) {
+          answered.push(name);
+        }
+        if (addresses.some((address) => isAnsweredByEditor(RED, "get", address))) {
+          known.push(name);
+        }
+      }
+      assert.deepEqual(known, answered, `below "${root}/"`);
+      assert.deepEqual(answered, root === adminRoot ? PATHS_OF_THE_EDITOR : [], `below "${root}/"`);
+    }
+  });
+}
+
+test("real Node-RED: a page whose path is in use says so, and answers once the path is free", { skip, timeout: 120_000 }, async (t) => {
+  const node = (id, type, properties, wires = [[]]) => ({ id, type, z: "tab1", name: "", x: 600, y: 80, ...properties, wires });
+  const page = (id, pagePath, title) => node(id, "web-push subscribe", { config: "cfg1", path: pagePath, title, language: "en", maxNewPerHour: 10 });
+  const httpIn = (id, url) => node(id, "http in", { url, method: "get", upload: false, swaggerDoc: "" }, [["out"]]);
+  const instance = await startNodeRed({
+    redJs,
+    moreNodes: [
+      // "sub1" of the helper serves "/push" already.
+      page("second", "/Push", "Second page"),
+      // The route of this node has the very path of the page. When it closes, Node-RED drops both.
+      httpIn("in-hall", "/hall/"),
+      httpIn("in-between", "/between"),
+      page("hall", "/hall", "Hall page"),
+      page("editor", "/flows", "Page behind the editor"),
+      page("free", "/free", "Free page"),
+      // A route with a parameter that covers the page as well.
+      httpIn("in-any", "/any/:room"),
+      page("any", "/any/kitchen", "Kitchen page"),
+    ],
+  });
+  t.after(() => instance.stop());
+
+  const PAGES = ["sub1", "second", "hall", "editor", "free", "any"];
+  /** Waits until the pages show these texts as their status. */
+  const statusBecomes = async (expected) => {
+    const until = Date.now() + 10_000;
+    for (;;) {
+      const all = (await flow(instance, "status")).json();
+      const shown = Object.fromEntries(PAGES.filter((id) => id in expected).map((id) => [id, all[id]]));
+      if (Date.now() > until || JSON.stringify(shown) === JSON.stringify(expected)) {
+        assert.deepEqual(shown, expected);
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  };
+  const titleOf = async (requestPath) => {
+    const answer = await instance.request({ path: requestPath });
+    return /<title>([^<]*)<\/title>/.exec(answer.text)?.[1];
+  };
+  const IN_USE = "path already in use";
+  const FREE = "0 subscribed";
+
+  await statusBecomes({ sub1: FREE, second: IN_USE, hall: IN_USE, editor: IN_USE, free: FREE, any: IN_USE });
+  assert.equal(await titleOf("/push/"), "Workshop &amp; Garden Alerts");
+  assert.equal(await titleOf("/free/"), "Free page");
+  const output = await instance.waitForOutput(/path \/any\/kitchen/);
+  const suffix = ", which answers first: choose another path for this page";
+  const lines = output.split("\n").filter((line) => line.includes("[error]"));
+  for (const problem of [
+    "path /Push/ is already in use by the web-push subscribe node sub1",
+    "path /hall/ is already in use by the http in node in-hall",
+    "path /flows belongs to the Node-RED editor",
+    "path /any/kitchen/ is already in use by the http in node in-any",
+  ]) {
+    assert.equal(lines.filter((line) => line.endsWith(`${problem}${suffix}`)).length, 1, problem);
+  }
+  assert.equal(lines.length, 4, output);
+
+  // The first page and the HTTP In nodes go. Whoever waited answers now,
+  // also the page whose own route Node-RED dropped along with "in-hall".
+  const gone = ["sub1", "in-hall", "in-any"];
+  await instance.deploy((nodes) => nodes.filter(({ id }) => !gone.includes(id)));
+  await statusBecomes({ second: FREE, hall: FREE, editor: IN_USE, free: FREE, any: FREE });
+  assert.equal(await titleOf("/push/"), "Second page");
+  assert.equal(await titleOf("/hall/"), "Hall page");
+  assert.equal(await titleOf("/any/kitchen/"), "Kitchen page");
+  assert.equal(await titleOf("/free/"), "Free page");
+  // Every page still takes subscriptions, and the problem that stayed is not logged again.
+  const subscribed = await instance.request({
+    method: "POST",
+    path: "/hall/subscribe",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ subscription: createSubscription() }),
+  });
+  assert.equal(subscribed.status, 201);
+  assert.equal(instance.output().split("\n").filter((line) => line.includes("[error]")).length, 4);
+});
+
+test("real Node-RED: a push service that the config node names is accepted, any other is refused", { skip, timeout: 120_000 }, async (t) => {
+  const instance = await startNodeRed({
+    redJs,
+    config: { pushServices: "push.example.com:8443", allowAnyEndpoint: true },
+  });
+  t.after(() => instance.stop());
+
+  const own = createSubscription("push.example.com:8443");
+  assert.equal((await post(instance, "subscribe", { subscription: own })).status, 201);
+  const other = await post(instance, "subscribe", { subscription: createSubscription("push.example.com") });
+  assert.equal(other.status, 400);
+  assert.deepEqual(other.json(), { error: "subscription endpoint is not a known push service", reason: "unknown-push-service" });
+  assert.deepEqual(instance.stored().map(({ endpoint }) => endpoint), [own.endpoint]);
+
+  const output = await instance.waitForOutput(/refused a subscription/);
+  assert.match(output, /\[warn\] .*refused a subscription of an unknown push service: push\.example\.com\n/);
+  // The switch of older versions opens nothing any more, and the log says so.
+  assert.match(output, /\[warn\] .*push services: only the ones named in the config node are allowed now/);
+  assert.doesNotMatch(output, /\[error\]/);
 });

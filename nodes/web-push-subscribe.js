@@ -11,6 +11,8 @@ const {
   renderServiceWorker,
 } = require("../lib/client-assets");
 const {
+  firstRoute,
+  isAnsweredByEditor,
   isCrossSiteRequest,
   isJsonRequest,
   nodeMiddleware,
@@ -32,6 +34,9 @@ const { SubscriptionError, cleanDeviceName, endpointHost, normalizeSubscription 
 const DEVICE_WINDOW_MS = 5 * 60 * 1000;
 const TESTS_PER_DEVICE = 5;
 const RENAMES_PER_DEVICE = 10;
+// How often the log names a push service that is not allowed. Anyone who can
+// open the page can cause that line.
+const UNKNOWN_SERVICE_LOG_MS = 60 * 60 * 1000;
 
 const STATUS = Object.freeze({
   codeLocked: Object.freeze({ fill: "yellow", shape: "ring", text: "registration paused: wrong codes" }),
@@ -39,6 +44,7 @@ const STATUS = Object.freeze({
   invalidConfig: Object.freeze({ fill: "red", shape: "ring", text: "invalid config" }),
   invalidPath: Object.freeze({ fill: "red", shape: "ring", text: "invalid path" }),
   missingConfig: Object.freeze({ fill: "red", shape: "ring", text: "missing config" }),
+  pathInUse: Object.freeze({ fill: "red", shape: "ring", text: "path already in use" }),
   storeError: Object.freeze({ fill: "red", shape: "ring", text: "store error" }),
 });
 
@@ -106,6 +112,31 @@ module.exports = function registerWebPushSubscribeNode(RED, dependencies = {}) {
   // Milliseconds, for the limits that count requests over time.
   const clock = dependencies.now || (() => Date.now());
 
+  // Each deploy can change who answers a path first: nodes come, go and
+  // register their routes in a new order. One listener for all nodes of this
+  // type, because an emitter warns about more than ten.
+  const pathChecks = new Set();
+  RED.events?.on("flows:started", () => pathChecks.forEach((check) => check()));
+  // Which node a handler belongs to, to name it when it is in the way of another.
+  const handlerOwners = new WeakMap();
+
+  /** Names the node that added a route, as well as this can be told. */
+  const describeRouteOwner = (route, method) => {
+    const label = (type, { id, name }) => `the ${type} node ${name ? `"${name}" (${id})` : id}`;
+    const own = route.stack.map((layer) => handlerOwners.get(layer.handle)).find(Boolean);
+    if (own) {
+      return label("web-push subscribe", own);
+    }
+    let httpIn;
+    RED.nodes.eachNode((candidate) => {
+      const url = String(candidate.url ?? "");
+      if (candidate.type === "http in" && candidate.method === method && (url.startsWith("/") ? url : `/${url}`) === route.path) {
+        httpIn ??= candidate;
+      }
+    });
+    return httpIn ? label("http in", httpIn) : "another node";
+  };
+
   function WebPushSubscribeNode(config) {
     RED.nodes.createNode(this, config);
     const node = this;
@@ -158,7 +189,10 @@ module.exports = function registerWebPushSubscribeNode(RED, dependencies = {}) {
     const renames = new KeyedRateWindow({ limit: RENAMES_PER_DEVICE, windowMs: DEVICE_WINDOW_MS, now: clock });
     let lockTimer;
     let rateWarningQuietUntil = 0;
+    let serviceWarningQuietUntil = 0;
     let reportedStoreError;
+    // What answers in place of this page, as it was written to the log.
+    let pathProblem;
 
     const reportStoreError = (error) => {
       setStatus(STATUS.storeError);
@@ -179,6 +213,10 @@ module.exports = function registerWebPushSubscribeNode(RED, dependencies = {}) {
         return;
       }
       reportedStoreError = undefined;
+      if (pathProblem) {
+        setStatus(STATUS.pathInUse);
+        return;
+      }
       if (guard.codeLockMs() > 0) {
         setStatus(STATUS.codeLocked);
         return;
@@ -216,6 +254,14 @@ module.exports = function registerWebPushSubscribeNode(RED, dependencies = {}) {
     const serviceWorker = renderServiceWorker({ publicKey });
     const manifest = renderManifest({ title: node.title });
 
+    /** The entry with this endpoint, or undefined. The store keeps an endpoint the way the URL parser writes it. */
+    const findEntry = async (endpoint) => {
+      if (typeof endpoint !== "string" || !URL.canParse(endpoint)) {
+        return undefined;
+      }
+      return store.get(new URL(endpoint).href);
+    };
+
     /**
      * The entry of the device that a request names by its endpoint, or
      * undefined. Only the device and its push service know that address, so
@@ -226,14 +272,14 @@ module.exports = function registerWebPushSubscribeNode(RED, dependencies = {}) {
       if (typeof endpoint !== "string" || endpoint === "") {
         throw Object.assign(new Error("endpoint is missing"), { statusCode: 400 });
       }
-      // The store keeps an endpoint the way the URL parser writes it.
-      let stored = endpoint;
-      try {
-        stored = new URL(endpoint).href;
-      } catch {
-        // No address at all: the store has no such entry.
+      return findEntry(endpoint);
+    };
+
+    const noteUnknownService = (host) => {
+      if (clock() >= serviceWarningQuietUntil) {
+        serviceWarningQuietUntil = clock() + UNKNOWN_SERVICE_LOG_MS;
+        node.warn(`refused a subscription of an unknown push service: ${host.slice(0, 100)}`);
       }
-      return (await store.get(stored)) ?? (stored === endpoint ? undefined : store.get(endpoint));
     };
 
     /** Answers a request that came too soon after the ones before it. Returns true when it did. */
@@ -295,13 +341,12 @@ module.exports = function registerWebPushSubscribeNode(RED, dependencies = {}) {
             { ...input, name: body?.name, appUrl: body?.appUrl },
             node.pushConfig.subscriptionOptions(),
           );
-          const replaces = typeof body?.replaces === "string" ? body.replaces : undefined;
+          const replaces = (await findEntry(body?.replaces))?.endpoint;
 
           // A device the store already knows refreshes or replaces its entry
           // and proves that with its endpoint. Only new devices need the
           // registration code and count towards the hourly limit.
-          const known = await store.has(subscription.endpoint)
-            || (replaces !== undefined && await store.has(replaces));
+          const known = replaces !== undefined || await store.has(subscription.endpoint);
           if (!known) {
             const refused = guard.check(body?.code);
             if (refused) {
@@ -339,7 +384,10 @@ module.exports = function registerWebPushSubscribeNode(RED, dependencies = {}) {
           node.send(event);
         } catch (error) {
           if (error instanceof SubscriptionError) {
-            sendJsonError(res, 400, error.message);
+            sendJsonError(res, 400, error.message, { reason: error.unknownHost && "unknown-push-service" });
+            if (error.unknownHost) {
+              noteUnknownService(error.unknownHost);
+            }
           } else if (error.statusCode) {
             sendJsonError(res, error.statusCode, error.message);
           } else if (error.message === "subscription limit reached") {
@@ -355,14 +403,10 @@ module.exports = function registerWebPushSubscribeNode(RED, dependencies = {}) {
           return;
         }
         try {
-          const body = await readJsonBody(req);
-          if (typeof body?.endpoint !== "string") {
-            sendJsonError(res, 400, "endpoint is missing");
-            return;
-          }
+          const entry = await entryOf(await readJsonBody(req));
           // A blocked entry stays, otherwise unsubscribing and subscribing
           // again would lift the block.
-          const [removed] = await store.removeEntries([body.endpoint], { unlessBlocked: true });
+          const [removed] = entry ? await store.removeEntries([entry.endpoint], { unlessBlocked: true }) : [];
           res.json({ ok: true });
           if (removed) {
             node.send({
@@ -488,26 +532,63 @@ module.exports = function registerWebPushSubscribeNode(RED, dependencies = {}) {
       },
     };
 
+    const http = RED.httpNode;
+    const routes = [
+      { method: "get", path: `${base}/`, handler: handlers.index },
+      { method: "get", path: `${base}/app.js`, handler: handlers.app },
+      { method: "get", path: `${base}/sw.js`, handler: handlers.sw },
+      { method: "get", path: `${base}/manifest.webmanifest`, handler: handlers.manifest },
+      { method: "get", path: `${base}/icon.svg`, handler: handlers.icon },
+      ...Object.entries(PNG_ICONS).map(([file, data]) => ({
+        method: "get",
+        path: `${base}/${file}`,
+        handler: (req, res) => sendFile(res, "image/png", data),
+      })),
+      { method: "post", path: `${base}/subscribe`, handler: handlers.subscribe },
+      { method: "post", path: `${base}/unsubscribe`, handler: handlers.unsubscribe },
+      { method: "post", path: `${base}/rename`, handler: handlers.rename },
+      { method: "post", path: `${base}/test`, handler: handlers.test },
+    ];
+    const ownHandlers = routes.map((route) => route.handler);
+    ownHandlers.forEach((handler) => handlerOwners.set(handler, node));
     // Routes added straight to RED.httpNode bypass httpNodeMiddleware, so it
     // is applied here the same way the HTTP In node does.
-    const http = RED.httpNode;
     const middleware = nodeMiddleware(RED.settings);
-    http.get(`${base}/`, ...middleware, handlers.index);
-    http.get(`${base}/app.js`, ...middleware, handlers.app);
-    http.get(`${base}/sw.js`, ...middleware, handlers.sw);
-    http.get(`${base}/manifest.webmanifest`, ...middleware, handlers.manifest);
-    http.get(`${base}/icon.svg`, ...middleware, handlers.icon);
-    // The handlers of the PNG icons join the others, so that closing the node
-    // removes their routes as well.
-    for (const [file, data] of Object.entries(PNG_ICONS)) {
-      handlers[file] = (req, res) => sendFile(res, "image/png", data);
-      http.get(`${base}/${file}`, ...middleware, handlers[file]);
-    }
-    http.post(`${base}/subscribe`, ...middleware, handlers.subscribe);
-    http.post(`${base}/unsubscribe`, ...middleware, handlers.unsubscribe);
-    http.post(`${base}/rename`, ...middleware, handlers.rename);
-    http.post(`${base}/test`, ...middleware, handlers.test);
+    const addRoutes = () => routes.forEach(({ method, path, handler }) => http[method](path, ...middleware, handler));
 
+    /** Says who answers in place of this page, or returns undefined. */
+    const findPathProblem = () => {
+      if (routes.some(({ method, path }) => isAnsweredByEditor(RED, method, path))) {
+        return `path ${base} belongs to the Node-RED editor`;
+      }
+      for (const { method, path, handler } of routes) {
+        const first = firstRoute(http, method, path);
+        if (!first.stack.some((layer) => layer.handle === handler)) {
+          return `path ${path} is already in use by ${describeRouteOwner(first, method)}`;
+        }
+      }
+      return undefined;
+    };
+    const checkPath = () => {
+      // An HTTP In node that closes takes every route of its path with it,
+      // also one of this node.
+      if (routes.some(({ method, path }) => !firstRoute(http, method, path))) {
+        removeRoutes(http, ownHandlers);
+        addRoutes();
+      }
+      const problem = findPathProblem();
+      if (problem && problem !== pathProblem) {
+        node.error(`${problem}, which answers first: choose another path for this page`);
+      }
+      pathProblem = problem;
+      updateCountStatus();
+    };
+
+    addRoutes();
+    // An app that does not show its routes cannot be asked who answers.
+    if (firstRoute(http, "get", `${base}/`)) {
+      pathChecks.add(checkPath);
+    }
     updateCountStatus();
     // The status follows the store: this node changes it, and so do the
     // device list of the editor, the devices node and the send node.
@@ -515,9 +596,10 @@ module.exports = function registerWebPushSubscribeNode(RED, dependencies = {}) {
 
     node.on("close", (done) => {
       closed = true;
+      pathChecks.delete(checkPath);
       stopListening();
       clearTimeout(lockTimer);
-      removeRoutes(http, Object.values(handlers));
+      removeRoutes(http, ownHandlers);
       done();
     });
   }

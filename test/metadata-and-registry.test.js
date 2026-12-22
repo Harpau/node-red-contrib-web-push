@@ -124,3 +124,20 @@ test("the changelog has a section for the package version", () => {
   const headings = changelog.match(/^## .*$/gm);
   assert.ok(headings[0].startsWith(`## ${packageJson.version} `), headings[0]);
 });
+
+test("no workflow makes a version public, and only a person can start a release", () => {
+  const dir = path.join(rootDir, ".github", "workflows");
+  const workflows = Object.fromEntries(fs.readdirSync(dir).map((file) => {
+    const text = fs.readFileSync(path.join(dir, file), "utf8");
+    return [file, text.replace(/^\s*#.*$/gm, "")];
+  }));
+  assert.deepEqual(Object.keys(workflows).sort(), ["ci.yml", "release.yml"]);
+  for (const [file, workflow] of Object.entries(workflows)) {
+    // "npm stage publish" leaves the version with npm until a person approves it there.
+    assert.doesNotMatch(workflow, /npm publish/, file);
+    // A token stored on GitHub could publish without that approval.
+    assert.doesNotMatch(workflow, /secrets\.|_authToken|NODE_AUTH_TOKEN/, file);
+  }
+  const [, triggers] = /^on:\n((?:[ \t].*\n|\n)+)/m.exec(workflows["release.yml"]);
+  assert.deepEqual(triggers.match(/^ {2}\w+/gm), ["  workflow_dispatch"]);
+});

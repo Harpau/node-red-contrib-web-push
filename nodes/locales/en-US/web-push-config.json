@@ -6,8 +6,8 @@
       "privateKey": "Private key",
       "generate": "Generate VAPID keys",
       "maxSubscriptions": "Max. subscriptions",
-      "endpoints": "Endpoints",
-      "allowAnyEndpoint": "Allow push services other than the known browser services",
+      "clickUrl": "Click URL",
+      "pushServices": "Push services",
       "devices": "Devices"
     },
     "placeholder": {
@@ -17,8 +17,13 @@
       "subject": "Contact for the push services: your own <code>mailto:</code> address or an <code>https:</code> URL of yours.",
       "keys": "Generate the keys once, then deploy. Subscribed devices are bound to this key pair, so keep it when you restore or move Node-RED.",
       "maxSubscriptions": "New devices are refused once this many are subscribed. Blocked devices count as well.",
-      "endpoints": "Leave this off unless you run a push service of your own. With it, a crafted subscription can make Node-RED send requests to any host, also inside your own network.",
+      "clickUrl": "Opened by a tap on a notification when the send node names no click URL. A path such as <code>/dashboard</code> is enough. Empty: the subscription page.",
+      "pushServices": "Only for a push service of your own: its host name, several separated by commas. The push services of the known browsers are always allowed, every other host stays blocked.",
       "devices": "What you do in this list takes effect at once, without a deploy, also when you cancel this dialog."
+    },
+    "invalid": {
+      "clickUrl": "Click URL: an address with http:// or https://, or a path such as /dashboard",
+      "pushServices": "Push services: only host names such as push.example.com, separated by commas"
     },
     "keys": {
       "generated": "New key pair generated. Deploy to store it. A device that subscribed with another key gets nothing until it has opened the subscription page again.",

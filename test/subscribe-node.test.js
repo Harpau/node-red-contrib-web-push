@@ -58,8 +58,9 @@ function setup({ subscribeConfig = {}, configOverrides = {}, maxSubscriptions, s
   });
 
   const SubscribeNode = registeredTypes.get("web-push subscribe");
-  const node = new SubscribeNode({ id: "sub-1", config: "cfg-1", path: "/push", title: "Haus <Alarm>", language: "de", ...subscribeConfig });
-  return { RED, node, configNode: nodes["cfg-1"], keys, userDir, typeOptions };
+  const addPage = (config) => new SubscribeNode({ config: "cfg-1", path: "/push", ...config });
+  const node = addPage({ id: "sub-1", title: "Haus <Alarm>", language: "de", ...subscribeConfig });
+  return { RED, node, configNode: nodes["cfg-1"], keys, userDir, typeOptions, addPage };
 }
 
 async function call(handler, req) {
@@ -86,6 +87,13 @@ async function storeSettled(configNode) {
 }
 
 const storeFile = (userDir) => path.join(userDir, "web-push", "cfg-1.json");
+const close = (node) => new Promise((resolve) => node.handlers.get("close")(resolve));
+
+/** What Node-RED tells everyone after a deploy. Then the pages look at their paths. */
+async function deployed(RED, configNode) {
+  RED.events.emit("flows:started");
+  await storeSettled(configNode);
+}
 
 test("serves the web app with the public key and escaped title", async () => {
   const { RED, keys } = setup();
@@ -1098,4 +1106,155 @@ test("does not serve anything with an invalid config, path or registration code"
   assert.deepEqual(shortCode.node.errors, ["registration code needs at least 8 characters"]);
   assert.equal(setup({ subscribeConfig: { credentials: { code: "12345678" } } }).RED.httpNode._router.stack.length, ROUTES.length);
   assert.equal(setup({ subscribeConfig: { credentials: { code: "   " } } }).RED.httpNode._router.stack.length, ROUTES.length);
+});
+
+const PATH_IN_USE = { fill: "red", shape: "ring", text: "path already in use" };
+
+test("a second page on the same path turns red and names the first", async () => {
+  const { RED, node, configNode, addPage } = setup({ subscribeConfig: { name: "Kitchen" } });
+  // Without regard to case and to a slash at the end, like Express.
+  const second = addPage({ id: "sub-2", path: "/Push/" });
+  await deployed(RED, configNode);
+  assert.deepEqual(node.statusCalls.at(-1), { fill: "green", shape: "dot", text: "0 subscribed" });
+  assert.deepEqual(node.errors, []);
+  assert.deepEqual(second.statusCalls.at(-1), PATH_IN_USE);
+  const problem = 'path /Push/ is already in use by the web-push subscribe node "Kitchen" (sub-1), which answers first: choose another path for this page';
+  assert.deepEqual(second.errors, [problem]);
+
+  // The problem outlasts a new device and the next deploy, but is logged only once.
+  await subscribe(RED);
+  await storeSettled(configNode);
+  assert.equal(node.statusCalls.at(-1).text, "1 subscribed");
+  assert.deepEqual(second.statusCalls.at(-1), PATH_IN_USE);
+  await deployed(RED, configNode);
+  assert.deepEqual(second.statusCalls.at(-1), PATH_IN_USE);
+  assert.deepEqual(second.errors, [problem]);
+
+  // The second page answers as soon as the first one is gone.
+  await close(node);
+  await deployed(RED, configNode);
+  assert.deepEqual(second.statusCalls.at(-1), { fill: "green", shape: "dot", text: "1 subscribed" });
+  // Whoever comes later has to wait, also the one that was first before.
+  const late = addPage({ id: "sub-1" });
+  await deployed(RED, configNode);
+  assert.deepEqual(late.errors, ["path /push/ is already in use by the web-push subscribe node sub-2, which answers first: choose another path for this page"]);
+  assert.deepEqual(late.statusCalls.at(-1), PATH_IN_USE);
+  assert.deepEqual(second.errors, [problem]);
+  assert.deepEqual(second.statusCalls.at(-1), { fill: "green", shape: "dot", text: "1 subscribed" });
+});
+
+test("another node or the editor on the path of a page is named", async () => {
+  const { RED, configNode, addPage } = setup();
+  RED.httpNode.get("/status", () => {});
+  RED.httpNode.get("/ui/", () => {});
+  RED.flow.push(
+    { id: "in-0", type: "http in", method: "post", url: "/status" },
+    { id: "in-1", type: "http in", method: "get", url: "status", name: "" },
+    // Of two nodes with the same path the first one answers.
+    { id: "in-2", type: "http in", method: "get", url: "/status", name: "" },
+  );
+  const suffix = ", which answers first: choose another path for this page";
+  for (const [id, pagePath, problem] of [
+    ["sub-2", "/status", "path /status/ is already in use by the http in node in-1"],
+    ["sub-3", "/ui", "path /ui/ is already in use by another node"],
+    ["sub-4", "/flows", "path /flows belongs to the Node-RED editor"],
+    ["sub-5", "/Settings", "path /Settings belongs to the Node-RED editor"],
+  ]) {
+    const page = addPage({ id, path: pagePath });
+    await deployed(RED, configNode);
+    assert.deepEqual(page.statusCalls.at(-1), PATH_IN_USE, pagePath);
+    assert.deepEqual(page.errors, [`${problem}${suffix}`]);
+  }
+
+  // A route of another node that only answers a single file of the page.
+  RED.httpNode.get("/hall/sw.js", () => {});
+  const hall = addPage({ id: "sub-6", path: "/hall" });
+  await deployed(RED, configNode);
+  assert.deepEqual(hall.errors, [`path /hall/sw.js is already in use by another node${suffix}`]);
+});
+
+test("a page gets back the route that a closing HTTP In node took along", async () => {
+  const { RED, node, configNode } = setup();
+  const app = RED.httpNode;
+  // When it closes, the HTTP In node removes every route with its path and method.
+  app._router.stack = app._router.stack.filter((layer) => layer.route.path !== "/push/");
+  assert.equal(app.find("GET", "/push/"), undefined);
+
+  await deployed(RED, configNode);
+  for (const [method, routePath] of ROUTES) {
+    assert.equal(typeof app.find(method, routePath), "function", routePath);
+  }
+  assert.equal(app._router.stack.length, ROUTES.length);
+  assert.deepEqual(node.errors, []);
+  assert.deepEqual(node.statusCalls.at(-1), { fill: "green", shape: "dot", text: "0 subscribed" });
+
+  // A page that was closed stays away.
+  await close(node);
+  await deployed(RED, configNode);
+  assert.equal(app._router.stack.length, 0);
+});
+
+test("a server that does not show its routes is left alone", async () => {
+  const { RED, configNode, addPage } = setup();
+  let added = 0;
+  RED.httpNode = { get: () => { added += 1; }, post: () => { added += 1; } };
+  const page = addPage({ id: "sub-2" });
+  await deployed(RED, configNode);
+  assert.equal(added, ROUTES.length);
+  assert.deepEqual(page.errors, []);
+  assert.deepEqual(page.statusCalls.at(-1), { fill: "green", shape: "dot", text: "0 subscribed" });
+});
+
+test("an unknown push service is refused with a reason, and its host goes to the log", async () => {
+  let time = Date.parse("2026-12-20T10:00:00.000Z");
+  const { RED, node } = setup({ now: () => time, configOverrides: { pushServices: "push.example.com" } });
+  assert.equal((await subscribe(RED, { subscription: createSubscription("push.example.com") })).statusCode, 201);
+
+  const refuse = async () => {
+    const res = await subscribe(RED, { subscription: createSubscription("push.example.net:8443") });
+    assert.equal(res.statusCode, 400);
+    // The page explains the reason in its own language.
+    assert.deepEqual(res.body, { error: "subscription endpoint is not a known push service", reason: "unknown-push-service" });
+  };
+  await refuse();
+  // This is what the config node has to name; the rest of the endpoint stays out of the log.
+  const line = "refused a subscription of an unknown push service: push.example.net:8443";
+  assert.deepEqual(node.warnings, [line]);
+  // Anyone who can open the page can cause that line, so it comes once an hour at most.
+  time += 60 * 60 * 1000 - 1;
+  await refuse();
+  assert.deepEqual(node.warnings, [line]);
+  time += 1;
+  await refuse();
+  assert.deepEqual(node.warnings, [line, line]);
+
+  // Whatever else is wrong with a subscription has no such reason.
+  const plain = createSubscription();
+  const res = await subscribe(RED, { subscription: { ...plain, endpoint: plain.endpoint.replace("https:", "http:") } });
+  assert.deepEqual(res.body, { error: "subscription endpoint must use https" });
+});
+
+test("a device can leave and renew its subscription in any spelling of its endpoint", async () => {
+  const { RED, node, configNode } = setup();
+  const subscription = createSubscription();
+  await subscribe(RED, { subscription });
+
+  // The store keeps an endpoint the way the URL parser writes it.
+  const spelled = subscription.endpoint.replace("https://fcm.googleapis.com/", "HTTPS://FCM.googleapis.com:443/");
+  assert.notEqual(spelled, subscription.endpoint);
+  const renewed = createSubscription("web.push.apple.com");
+  assert.equal((await post(RED, "subscribe", { subscription: renewed, replaces: spelled })).statusCode, 200);
+  assert.equal(node.sent[1].topic, "updated");
+  assert.equal(node.sent[1].replaces, subscription.endpoint);
+  assert.equal(await configNode.store.count(), 1);
+
+  const left = await post(RED, "unsubscribe", { endpoint: renewed.endpoint.replace("web.push", "WEB.Push") });
+  assert.deepEqual(left.body, { ok: true });
+  assert.equal(await configNode.store.count(), 0);
+  assert.equal(node.sent[2].topic, "unsubscribed");
+  assert.equal(node.sent[2].subscription.endpoint, renewed.endpoint);
+
+  // What is no address at all belongs to no device.
+  assert.deepEqual((await post(RED, "unsubscribe", { endpoint: "no address" })).body, { ok: true });
+  assert.equal(node.sent.length, 3);
 });

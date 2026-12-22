@@ -26,14 +26,24 @@
       Geräte zählen mit. Der Wert sollte nah an der erwarteten Zahl von Geräten liegen: Erreichen
       Fremde doch einmal die Anmeldeseite, hindert diese Grenze sie daran, die Liste zu
       füllen.</dd>
-    <dt>Endpunkte <span class="property-type">boolean</span></dt>
-    <dd>Eine Anmeldung nennt die Adresse eines Push-Dienstes, und Node-RED sendet jede
-      Benachrichtigung für dieses Gerät an diese Adresse. Ohne diese Option werden nur die
-      Push-Dienste von Chrome/Android, Firefox, Safari/Apple und Edge/Windows angenommen. Mit ihr
-      wird jede HTTPS-Adresse angenommen: Wer sich anmelden kann, kann Node-RED dann Anfragen an
-      Rechner seiner Wahl senden lassen, auch an Rechner im eigenen Netz. Nur einschalten, wenn
-      ein eigener Push-Dienst betrieben wird und nur vertrauenswürdige Personen die Anmeldeseite
-      erreichen.</dd>
+    <dt class="optional">Klick-URL <span class="property-type">string</span></dt>
+    <dd>Wohin das Antippen einer Benachrichtigung führt, wenn weder <code>msg.payload.url</code>
+      noch der Node <i>web push send</i> ein Ziel nennt, zum Beispiel zu einem Dashboard: eine
+      Adresse (<code>https://...</code>) oder ein Pfad wie <code>/dashboard</code>. Ein Pfad
+      gehört zu dem Rechnernamen, unter dem ein Gerät die Anmeldeseite geöffnet hat, deshalb
+      passt eine Einstellung für jedes Gerät. Er gilt so, wie er dasteht: Ein
+      <code>httpNodeRoot</code> wird ihm nicht vorangestellt. Bei leerem Feld öffnet das Antippen
+      die Anmeldeseite. Testnachrichten führen zum selben Ziel.</dd>
+    <dt class="optional">Push-Dienste <span class="property-type">string</span></dt>
+    <dd>Welche Push-Dienste neben denen von Chrome/Android, Firefox, Safari/Apple und
+      Edge/Windows erlaubt sind: Rechnernamen, durch Kommas getrennt. Nur nötig, wenn ein eigener
+      Push-Dienst betrieben wird. Ein Name erlaubt genau diesen Rechner, nicht seine Subdomains,
+      und ein anderer Port als 443 gehört dazu: <code>push.example.com:8443</code>.<br>
+      Der Grund für die Liste: Eine Anmeldung nennt die Adresse eines Push-Dienstes, und Node-RED
+      sendet jede Benachrichtigung für dieses Gerät an diese Adresse. Wäre jede Adresse erlaubt,
+      könnte jeder, der sich anmelden darf, Node-RED Anfragen an Rechner seiner Wahl senden
+      lassen, auch im eigenen Netz. Ein Gerät mit einem anderen Push-Dienst wird abgewiesen; die
+      Seite sagt das, und das Node-RED-Log nennt den Rechner.</dd>
   </dl>
 
   <h3>Das Schlüsselpaar aufbewahren</h3>

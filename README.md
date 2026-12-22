@@ -101,7 +101,7 @@ editor shows these instead:
 | Public key, Private key | Öffentlicher Schlüssel, Privater Schlüssel |
 | Generate VAPID keys | VAPID-Schlüssel erzeugen |
 | Max. subscriptions | Max. Geräte |
-| Endpoints | Endpunkte |
+| Push services | Push-Dienste |
 | Devices | Geräte |
 | Rename, Send test, Block, Unblock, Remove | Umbenennen, Test senden, Sperren, Entsperren, Entfernen |
 | Path, Address, Page, App title, Language | Pfad, Adresse, Seite, App-Titel, Sprache |
@@ -149,13 +149,21 @@ Shared configuration node:
 - **Max. subscriptions**: limit for the subscription store (default 20). Once
   it is reached, new devices are refused; devices that are already subscribed
   keep working. Blocked devices count as well.
-- **Endpoints**: by default only the push services listed above are accepted.
-  A subscription comes from the browser, so its endpoint is untrusted, and
-  Node-RED sends every notification for that device to this address. The
-  allowlist keeps a crafted subscription from making Node-RED send requests to
-  other hosts, such as addresses in your own network. Enable the option only
-  for other standard push services, for example a self-hosted autopush, and
-  only when no stranger can reach the subscription page.
+- **Click URL** (optional): where a tap on a notification leads when neither
+  `msg.payload.url` nor the send node names a target. An address, or a path
+  such as `/dashboard`. A path belongs to the host name under which the device
+  opened the subscription page, so one setting fits every device. It is used
+  as it stands: `httpNodeRoot` is not put in front of it. With an empty field
+  a tap opens the subscription page.
+- **Push services** (optional): push services that are allowed next to the
+  ones [listed above](#how-delivery-works), as host names separated by commas.
+  Only needed for a push service of your own, for example a self-hosted
+  autopush. A name allows exactly this host, not its subdomains, and a port
+  other than 443 belongs to it: `push.example.com:8443`. Every other host
+  stays blocked. A subscription comes from the browser, so its endpoint is
+  untrusted, and Node-RED sends every notification for that device to this
+  address. The list keeps a crafted subscription from making Node-RED send
+  requests to other hosts, such as addresses in your own network.
 
 The config node keeps its subscriptions in
 `<userDir>/web-push/<config-node-id>.json` (file mode `0600`), together with
@@ -185,7 +193,7 @@ it, oldest first. For each device it shows:
 | Button | Effect |
 | --- | --- |
 | **Rename** | Gives the device another name, or none. The name stays when the device opens the page again. The page shows it to the device, which can change it there as well. |
-| **Send test** | Sends a test notification to this device only and shows the answer of its push service. If the push service reports the subscription as gone, the device is removed. |
+| **Send test** | Sends a test notification to this device only, without further attempts, and shows the answer of its push service. If the push service reports the subscription as gone, the device is removed. |
 | **Block** / **Unblock** | Nothing is sent to a blocked device. It stays in the list, and it cannot lift the block by opening the page or by unsubscribing. The page tells it that it is blocked. |
 | **Remove** | Deletes the device. When it opens the page again, it is asked for the registration code, or it subscribes again at once if no code is set. |
 
@@ -238,6 +246,13 @@ by `/`. Choose it before devices subscribe: a device that subscribed under
 another path keeps its subscription, but its home screen app and the taps on
 its notifications lead to the old address.
 
+Every subscribe node needs a path of its own. The dialog says when another
+subscribe node or an HTTP In node uses the same one. The Node-RED editor
+answers some paths itself, such as `/flows`, `/settings` and `/nodes`. They are
+taken as long as `httpAdminRoot` and `httpNodeRoot` are the same, as they are
+by default. If somebody else answers first, the page cannot be used: the node
+then shows `path already in use`, and the Node-RED log names who it is.
+
 The row **Page** of the dialog shows the address of the page as a link and as
 a QR code for the camera of a phone or tablet. For that the dialog has to know
 the address of Node-RED: enter it as **Address**, beginning with `https://`
@@ -281,6 +296,12 @@ opens the page again or when its browser renews the subscription. A subscribed
 device sees the name under which it is listed, also one that the device list
 of the config node gave it, and can change it on the page.
 
+Unsubscribing on the open page takes effect on the device at once, also when
+Node-RED cannot be reached at that moment, for example because a tunnel is
+switched off. The page then tells Node-RED when it is opened again. Until then
+the device stays in the list. A notification that is sent to it in the
+meantime fails, and the device is removed.
+
 **Send test notification** on the page of a subscribed device sends a
 notification to that device alone, so that it shows at once whether
 notifications arrive. Its title is the **App title**, its text the word for a
@@ -312,7 +333,7 @@ and, where the page shows its own message, a `reason`:
 | Status | Meaning |
 | --- | --- |
 | `201`, `200` | Subscription stored, or refreshed for a known device; name stored; test accepted by the push service |
-| `400` | Invalid subscription, invalid JSON, or no `endpoint` |
+| `400` | Invalid subscription, invalid JSON, or no `endpoint`; a push service that is not allowed (`unknown-push-service`) |
 | `403` | Registration code missing (`code-required`) or wrong (`code-invalid`), the device is blocked (`blocked`), or a request from another website |
 | `404` | `rename`, `test`: the server does not know the device (`not-registered`). The page then registers it again the way a visit does. |
 | `410` | `test`: the push service has given the subscription up (`expired`). The device was removed and can subscribe again. |
@@ -352,6 +373,7 @@ The node status:
 | `3 subscribed, 1 blocked, code required` (green) | How many devices are subscribed and how many are blocked. `code required` says that new devices need the registration code. |
 | `registration paused: wrong codes` (yellow) | After ten wrong codes new devices cannot register for up to ten minutes. Subscribed devices are not affected. |
 | `missing config`, `invalid config`, `invalid path`, `registration code too short` (red) | The page is not served and answers `404` until the setting is corrected and deployed. With `invalid config` the Node-RED log names what is wrong with the subject or the keys. |
+| `path already in use` (red) | Another node or the Node-RED editor answers requests for this path first, so devices cannot use the page. The Node-RED log names who it is. Choose another **Path**. |
 | `store error` (red) | The subscription file could not be read or written. The Node-RED log names the cause (`subscription store: ...`), and the node works again without a deploy as soon as the cause is gone. |
 
 **Access:** without a registration code, anyone who can open the page can
@@ -397,13 +419,14 @@ outputs:
 
 Blocked devices get nothing and do not appear in the results.
 
-**Payload**: a string becomes the notification body. An object may contain:
+**Payload**: a string, a number or a boolean becomes the notification body. An
+object may contain:
 
 | Key | Meaning |
 | --- | --- |
 | `title` | Title (default: node setting) |
 | `body` | Text |
-| `url` | Absolute URL opened on click (default: node setting, then the subscription page) |
+| `url` | Absolute URL or path opened on click (default: node setting, then the config node, then the subscription page). An empty text opens the subscription page. |
 | `icon`, `image` | Absolute image URLs |
 | `tag` | Replaces an older notification with the same tag |
 | `lang`, `dir` | Language and text direction (`auto`, `ltr`, `rtl`) |
@@ -426,9 +449,15 @@ the field chooses the kind:
 | `$` (environment variable) | `PUSH_ICON` | The variable `PUSH_ICON` of the flow, the group, the subflow or the system |
 
 A place that holds nothing counts as an empty field: the notification has no
-icon, a tap opens the subscription page, and without a title nothing is sent
-(`notification title is missing`). Addresses have to be absolute, wherever
-they come from. A node from a flow of an older version holds texts, as before.
+icon, a tap follows the **Click URL** of the config node, and without a title
+nothing is sent (`notification title is missing`). A node from a flow of an
+older version holds texts, as before.
+
+A click URL is an address or, wherever it comes from, a path such as
+`/dashboard`. A path belongs to the host name under which the device opened
+the subscription page. Without a click URL in the message, in the node and in
+the config node, a tap opens the subscription page. The addresses of pictures
+have to be absolute.
 
 Not every device shows everything. Chrome, Edge and Firefox show title, text
 and `icon`; Chrome and Edge show `image` as well. iPhone, iPad and Safari on
@@ -466,8 +495,9 @@ Both outputs carry `msg.webPush`:
   *All devices* and *Devices by name* these devices are removed from the
   store; with *msg.subscription* remove them from your own list.
 - `results`: one entry per subscription with `endpointHost`, `name`, `id` (for
-  stored devices), `ok`, `statusCode` and, after a failure, `error` and
-  `expired` (`true` if the push service reported the subscription as gone)
+  stored devices), `ok`, `statusCode`, `attempts` (if it took more than one)
+  and, after a failure, `error` and `expired` (`true` if the push service
+  reported the subscription as gone)
 - `unknown`: only with *Devices by name*: the names and ids that matched no
   device
 - `error`: reason when the message goes to output 2, for example
@@ -480,7 +510,8 @@ The node status shows the result of the last message with its day and time,
 for example `sent 2 at 20 Dec 14:32:05` (green),
 `sent 1, failed 1 at 20 Dec 14:32:05` (yellow) or `failed 2 at 20 Dec 14:32:05`
 (red). The time is written like in the Node-RED log, so the lines that belong
-to a failure are easy to find there.
+to a failure are easy to find there. While devices wait for another attempt,
+the status shows their number, for example `retrying 2` (blue).
 
 The `error` of a result says where a notification failed:
 
@@ -489,9 +520,32 @@ The `error` of a result says where a notification failed:
 | `push service answered HTTP <status>` | The push service refused the message. `404` and `410` mean that the subscription has expired; for the other answers see [Troubleshooting](#troubleshooting). |
 | `push service not reachable (<code>)` | Node-RED could not connect to the push service. The code names the kind, such as `ENOTFOUND` (name not resolved) or `ECONNREFUSED`. |
 | `push service timed out` | The push service did not answer within 15 seconds. |
+| `replaced by a newer message` | While this notification waited for another attempt, a newer one with the same tag or topic got through. The older one was then given up. |
 | `push message could not be prepared` | The message could not be encrypted or signed on this machine. Nothing was sent. |
 | `web-push library could not be loaded` | The installation of this package is incomplete. Nothing was sent. |
 | `subscription ...` | The subscription itself is not valid, for example `subscription key p256dh is invalid`. Nothing was sent. |
+
+**Further attempts.** What fails for a passing reason is tried again up to two
+times, about 10 and 45 seconds after the first attempt:
+
+- the push service is overloaded (`429`) or has an error of its own (`5xx`),
+- the network has no way to the push service, or the push service does not
+  answer in time.
+
+Everything else would fail again and is reported at once. Only the devices
+concerned get another attempt, and only if they are still subscribed and not
+blocked. If a push service asks for a pause (`Retry-After`), the node keeps to
+it, and gives up when the pause ends too late. The message leaves the node
+after the last attempt, so in such a case a flow learns the outcome up to
+about a minute later. The TTL counts from the first attempt, and a message
+with a TTL of `0` is not repeated. A deploy ends the waiting.
+
+A repeated notification can arrive after a newer one, and it arrives twice if
+only the answer of the push service got lost. Where only the latest state
+counts, give the messages a **Tag** or a **Topic**: an older message is not
+repeated once a newer one with the same tag or topic got through to the
+device's push service. That also holds between several send nodes of the same
+config node, such as one for the alarm and one for the all-clear.
 
 Failures on this machine are also written to the Node-RED log with their
 cause, for example `1 of 3 notifications failed before sending: ...`. Key
@@ -544,7 +598,7 @@ A device looks like this:
 | --- | --- |
 | `id` | Names the device as long as it is in the store, also after its browser renewed the subscription |
 | `name` | The name of the device; missing if it has none |
-| `endpointHost` | Host of its push service |
+| `endpointHost` | Host of its push service, with the port unless that is 443 |
 | `blocked` | `true` if nothing is sent to it |
 | `createdAt` | When it registered |
 | `updatedAt` | When it last opened the subscription page or renewed its subscription |
@@ -619,7 +673,8 @@ from the internet.
 - The page only has to be reachable while a device subscribes. Sending does
   not need it: Node-RED connects to the push services, never the other way
   round. A tap on a notification opens its click URL, so that URL has to be
-  reachable for the device.
+  reachable for the device. A path such as `/dashboard` leads to the host name
+  of the page: publish that path only behind a login.
 - Watch the output of the subscribe node and the device list of the config
   node. A device you do not know means that somebody else registered. Remove
   or block it there, and change the registration code: blocking stops one
@@ -661,8 +716,9 @@ plain HTTP when a reverse proxy or a tunnel in front of it provides HTTPS.
   services and never comes in from outside, so the rule can be switched off
   once all devices are subscribed. A device needs the page again to subscribe
   anew, for example after new VAPID keys. And a tap on a notification opens
-  the page unless **Click URL** or `msg.payload.url` names another address
-  that the device can reach.
+  the page unless **Click URL** or `msg.payload.url` names another target
+  that the device can reach. A path such as `/dashboard` needs a rule of its
+  own, next to the one for the page.
 
 nginx, with the page as the only published path:
 
@@ -759,11 +815,14 @@ second output carries the reason when nothing was sent.
 | `404`, `410` | The subscription no longer exists: notifications were switched off on the device, the home screen app was removed, or the browser data was cleared. | Nothing. The device is removed from the list and can subscribe again. |
 | `413` | The notification is too large for the push service. | Send less text or less `data`. The node itself refuses more than 3072 bytes. |
 | `429` | Too many notifications in a short time. | Send less often. |
+| `500` and above | The push service has an error of its own. | Nothing, if it does not last. |
 
 Other texts: `push service not reachable` and `push service timed out` mean
 that Node-RED did not get through to the push service, so check the internet
 connection and the DNS of the machine. For anything else see the table of
-`error` texts under [web push send](#web-push-send).
+`error` texts under [web push send](#web-push-send). The send node reports
+`429`, `500` and above and a missing connection only after two further
+attempts within a minute.
 
 ### Accepted, but nothing shows up
 
@@ -782,7 +841,7 @@ An accepted notification is not yet a shown one. Check on the device:
 
 | What the device shows | Cause |
 | --- | --- |
-| An error page with `404` instead of the page | The status of the subscribe node is red, so the page is not served; or the address is not `https://<host><httpNodeRoot><Path>/`; or the proxy does not pass the path on. |
+| An error page with `404`, or something else instead of the page | The status of the subscribe node is red and says why; or the address is not `https://<host><httpNodeRoot><Path>/`; or the proxy does not pass the path on. |
 | *Web Push only works over HTTPS (or localhost).* | The page was loaded over plain HTTP. |
 | *On iPhone and iPad: add this page with Share → Add to Home Screen …* | The page runs in the browser, not as a home screen app. |
 | *This browser does not support Web Push notifications.* | An old browser, a private window or a browser inside another app. On iPhone and iPad: iOS older than 16.4. |
@@ -791,14 +850,15 @@ An accepted notification is not yet a shown one. Check on the device:
 | *Too many wrong registration codes.* | Ten wrong codes paused the registration for up to ten minutes. |
 | *Too many new registrations.* | **New per hour** is reached. |
 | *That did not work: subscription limit reached* | **Max. subscriptions** is reached. Remove a device or raise the limit. |
-| *That did not work: subscription endpoint is not a known push service* | The browser uses a push service that is not on the list, see [How delivery works](#how-delivery-works) and **Endpoints**. |
+| *The server does not accept the push service of this browser.* | The browser uses a push service that is neither [on the list](#how-delivery-works) nor among the **Push services** of the config node. The Node-RED log names its host, at most once per hour. |
 | *That did not work: cross-site request rejected* | A proxy does not pass the host name on, see [Behind a reverse proxy or a tunnel](#behind-a-reverse-proxy-or-a-tunnel). |
 | *This device has been blocked …* | The device is blocked in the device list. |
 
-A subscribed device can meet two more messages on the page:
+The page can show more messages later on:
 
 | What the device shows | Cause |
 | --- | --- |
+| *The server does not know this yet. …* | Notifications were switched off while Node-RED could not be reached. They are off on the device. The entry in the device list goes when the page is opened again, or with the next notification. |
 | *The push service no longer knows the registration of this device. …* | A test from the page was answered with `404` or `410`: the subscription no longer exists at the push service. The device was removed from the list. **Enable notifications** subscribes it again. |
 | *Too many requests in a short time.* | The device asked for more than five tests or ten new names within five minutes. |
 
@@ -826,7 +886,8 @@ A subscribed device can meet two more messages on the page:
   appears in messages, status texts, logs or error messages.
 - The registration code is stored as a Node-RED credential as well. It is not
   part of exported flows and never appears in messages, status texts or logs.
-- Subscription endpoints must use `https` and, by default, a known push service.
+- Subscription endpoints must use `https` and belong to a known push service, or
+  to a host that the config node names under **Push services**.
 - Error messages name only the push service host and HTTP status, not the full
   endpoint URL (which identifies a device).
 - The device list of the editor and the `web push devices` node never contain
@@ -840,6 +901,8 @@ A subscribed device can meet two more messages on the page:
 
 - No delivery confirmation: HTTP 201 means the push service accepted the
   message, not that the device showed it.
+- No queue: what a push service did not accept within a minute is given up.
+  `msg.webPush` of the send node tells a flow about it.
 - iOS only delivers to home screen web apps, and the user must enable
   notifications from a tap inside the app.
 - The app icon belongs to the package. The subscribe node has no setting for

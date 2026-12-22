@@ -6,6 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 
+const { DeliveryOrder } = require("../lib/delivery");
 const { SubscriptionStore } = require("../lib/subscription-store");
 const registerSendNode = require("../nodes/web-push-send");
 const { createFakeRed } = require("./helpers/fake-red");
@@ -18,6 +19,7 @@ function createMemoryStore(initial = []) {
     removed: [],
     recorded: [],
     async list() { return [...entries.values()]; },
+    async get(endpoint) { return entries.get(endpoint); },
     async count() { return entries.size; },
     async remove(endpoints) {
       this.removed.push(...endpoints);
@@ -46,14 +48,31 @@ async function createDeviceStore(names, options = {}) {
 const accept = async () => ({ statusCode: 201 });
 const refuse = (statusCode) => Object.assign(new Error("Received unexpected response code"), { statusCode });
 
-function createConfigNode({ store = createMemoryStore(), problems = [] } = {}) {
+function createConfigNode({ store = createMemoryStore(), problems = [], clickUrl } = {}) {
   const keys = createVapidKeys();
   return {
     problems,
     store,
+    clickUrl,
+    deliveryOrder: new DeliveryOrder(),
     getVapidDetails: () => ({ subject: "mailto:admin@example.invalid", ...keys }),
-    subscriptionOptions: () => ({ allowAnyEndpoint: false }),
+    subscriptionOptions: () => ({ pushServices: [] }),
   };
+}
+
+/** Time that only passes while the node waits for a repeated attempt; `waits` lists how long, in milliseconds. */
+function createTiming() {
+  const timing = {
+    waits: [],
+    elapsed: 0,
+    clock: () => timing.elapsed,
+    async wait(ms) {
+      timing.waits.push(ms);
+      timing.elapsed += ms;
+      return true;
+    },
+  };
+  return timing;
 }
 
 // A fixed local time, so the status texts are predictable.
@@ -61,9 +80,9 @@ const now = () => new Date(2026, 0, 2, 14, 32, 5);
 const NIGHT = new Date(2026, 11, 20, 3, 4, 5);
 
 /** `red` is what Node-RED has next to the nodes: `context`, `env` and `contextError` of the stand-in. */
-function createSendNode({ configNode, sendPush, config = {}, clock = now, red = {} }) {
+function createSendNode({ configNode, sendPush, config = {}, clock = now, red = {}, timing = createTiming() }) {
   const { RED, registeredTypes } = createFakeRed({ nodes: { "cfg-1": configNode }, ...red });
-  registerSendNode(RED, { sendPush, now: clock });
+  registerSendNode(RED, { sendPush, now: clock, timing });
   const Node = registeredTypes.get("web-push send");
   const node = new Node({ id: "send-1", config: "cfg-1", title: "Node-RED", target: "all", ttl: "60", urgency: "normal", ...config });
   // What the node asked Node-RED to read, for the tests of its sources.
@@ -149,8 +168,8 @@ test("the status shows the last result with its day and time, not a running tota
   await input(node, { payload: "both arrive" });
   assert.deepEqual(node.statusCalls.at(-1), { fill: "green", shape: "dot", text: "sent 2 at 2 Jan 14:32:05" });
 
-  await input(node, { payload: { title: "T", url: "/relative" } });
-  assert.deepEqual(node.statusCalls.at(-1), { fill: "red", shape: "ring", text: "notification url must be an absolute URL at 2 Jan 14:32:05" });
+  await input(node, { payload: { title: "T", icon: "/relative.png" } });
+  assert.deepEqual(node.statusCalls.at(-1), { fill: "red", shape: "ring", text: "notification icon must be an absolute URL at 2 Jan 14:32:05" });
 });
 
 test("removes expired subscriptions from the store and still succeeds with partial delivery", async () => {
@@ -306,8 +325,8 @@ test("a stored entry that is no usable subscription is named and logged", async 
     { ok: false, endpointHost: "fcm.googleapis.com", error: "subscription keys are missing" },
   ]);
   assert.deepEqual(node.errors, [
-    "2 of 4 notifications failed before sending: subscription keys are missing",
-    "1 of 4 notifications failed before sending: subscription key p256dh is invalid",
+    "2 of 4 notifications failed before sending: subscription keys are missing (fcm.googleapis.com)",
+    "1 of 4 notifications failed before sending: subscription key p256dh is invalid (web.push.apple.com)",
   ]);
   assert.deepEqual(node.statusCalls.at(-1), { fill: "yellow", shape: "dot", text: "sent 1, failed 3 at 2 Jan 14:32:05" });
 
@@ -622,7 +641,7 @@ test("a stored entry that cannot be used is noted with the entry", async () => {
 
   const [outputs] = await input(node, { payload: "x" });
   assert.deepEqual(outputs[0].webPush.results[1], { ok: false, endpointHost: "fcm.googleapis.com", error: "subscription keys are missing", id: "00000000000000ff" });
-  assert.deepEqual(node.errors, ["1 of 2 notifications failed before sending: subscription keys are missing"]);
+  assert.deepEqual(node.errors, ["1 of 2 notifications failed before sending: subscription keys are missing (fcm.googleapis.com)"]);
   const stored = (await store.list()).find((entry) => entry.id === "00000000000000ff");
   assert.equal(stored.failures, 1);
   assert.equal(stored.lastError, "subscription keys are missing");
@@ -750,7 +769,7 @@ test("a value of the wrong kind from a source is refused like one in msg.payload
   };
 
   assert.equal(await errorOf({ title: "t", titleType: "flow" }, { context: { flow: { t: { text: "T" } } } }), "notification title must be a string");
-  assert.equal(await errorOf({ title: "T", url: "u", urlType: "global" }, { context: { global: { u: "/ui/" } } }), "notification url must be an absolute URL");
+  assert.equal(await errorOf({ title: "T", url: "u", urlType: "global" }, { context: { global: { u: "ui/" } } }), "notification url must be an absolute URL or a path such as /dashboard");
   assert.equal(await errorOf({ title: "T", icon: "ICON", iconType: "env" }, { env: { ICON: "ftp://nodered.example/icon.png" } }), "notification icon must use http or https");
   assert.equal(await errorOf({ title: "T", url: "link", urlType: "msg" }, {}, { link: ["https://nodered.example/"], payload: "x" }), "notification url must be a string");
 });
@@ -766,4 +785,342 @@ test("nodes saved before the choice existed read their fields as text", async ()
     await input(node, { topic: "from the message", payload: "x" });
     assert.deepEqual(sent[0], { title: "topic", body: "x", navigate: "https://nodered.example/ui/", icon: "https://nodered.example/icon.png" });
   }
+});
+
+test("a click target can be a path on the server of each device", async () => {
+  const home = { ...createSubscription(), appUrl: "https://nodered.example/web-push/" };
+  const away = { ...createSubscription("web.push.apple.com"), appUrl: "https://push.example:8443/red/web-push/" };
+  // A subscription from a flow of its own, which names no page.
+  const unknown = createSubscription();
+  const sent = [];
+  const nodeWith = ({ clickUrl, ...config }) => createSendNode({
+    configNode: createConfigNode({ store: createMemoryStore([home, away, unknown]), clickUrl }),
+    sendPush: async (subscription, payload) => {
+      sent.push(JSON.parse(payload));
+      return { statusCode: 201 };
+    },
+    config,
+  });
+  const targets = async (node, payload = "x") => {
+    sent.length = 0;
+    const [outputs] = await input(node, { payload });
+    assert.equal(outputs[1], null, outputs[1]?.webPush.error);
+    // Declarative Web Push needs a full address; the service worker completes a path.
+    assert.deepEqual(sent.map((message) => message.web_push === 8030), sent.map(({ notification }) => /^https:/.test(notification.navigate ?? "")));
+    return sent.map(({ notification }) => notification.navigate);
+  };
+
+  // Nothing set anywhere: a tap opens the page of the device, as before.
+  assert.deepEqual(await targets(nodeWith({})), [home.appUrl, away.appUrl, undefined]);
+  // The config node stands in for every send node that names nothing.
+  const pathOf = (path) => [`https://nodered.example${path}`, `https://push.example:8443${path}`, path];
+  for (const url of [undefined, "", "  "]) {
+    assert.deepEqual(await targets(nodeWith({ clickUrl: "/dashboard", url })), pathOf("/dashboard"), JSON.stringify(url));
+  }
+  assert.deepEqual(await targets(nodeWith({ clickUrl: "/dashboard", url: "link", urlType: "msg" })), pathOf("/dashboard"));
+  // The send node comes first, and msg.payload before that.
+  const node = nodeWith({ clickUrl: "/dashboard", url: "/ui/#/2" });
+  assert.deepEqual(await targets(node), pathOf("/ui/#/2"));
+  assert.deepEqual(await targets(node, { body: "x", url: "/alarm?id=7" }), pathOf("/alarm?id=7"));
+  assert.deepEqual(await targets(node, { body: "x", url: "https://wiki.example/alarm" }), Array(3).fill("https://wiki.example/alarm"));
+  // An empty url in the payload asks for the page again.
+  assert.deepEqual(await targets(node, { body: "x", url: "" }), [home.appUrl, away.appUrl, undefined]);
+});
+
+/** The time and the TTL of every request a send node makes, by the name of the device. */
+function createRepeatingNode({ names = ["Phone"], answer, config, store: givenStore, configNode: givenConfig, timing = createTiming() }) {
+  const requests = [];
+  const store = givenStore ?? createMemoryStore(names.map((name) => ({ ...createSubscription(), name })));
+  const configNode = givenConfig ?? createConfigNode({ store });
+  const node = createSendNode({
+    configNode,
+    timing,
+    config: { ttl: "86400", ...config },
+    sendPush: async (subscription, payload, options) => {
+      const request = { name: subscription.name, at: timing.elapsed / 1000, ttl: options.TTL, body: JSON.parse(payload).notification.body };
+      requests.push(request);
+      const result = answer(request, requests.filter(({ name, body }) => name === request.name && body === request.body).length);
+      if (result instanceof Error) {
+        throw result;
+      }
+      return { statusCode: 201 };
+    },
+  });
+  return { node, requests, store, configNode, timing };
+}
+
+const networkError = (code) => Object.assign(new Error("text of a foreign error"), { code });
+
+test("what failed for a passing reason is tried again, at most twice and within a minute", async () => {
+  const passing = [
+    refuse(429), refuse(500), refuse(502), refuse(503), refuse(504), new Error("Socket timeout"),
+    ...["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ECONNRESET", "EHOSTUNREACH", "ENETUNREACH", "ENETDOWN", "ETIMEDOUT", "EPIPE"].map(networkError),
+  ];
+  for (const error of passing) {
+    // It works again at the second attempt.
+    const second = createRepeatingNode({ answer: (request, attempt) => (attempt === 1 ? error : undefined) });
+    const [outputs] = await input(second.node, { payload: "x" });
+    const label = error.statusCode ?? error.code ?? error.message;
+    assert.deepEqual(second.requests.map(({ at }) => at), [0, 10], label);
+    assert.deepEqual(outputs[0].webPush.results, [{ endpointHost: "fcm.googleapis.com", name: "Phone", ok: true, statusCode: 201, attempts: 2 }], label);
+    assert.deepEqual(second.node.statusCalls.slice(1).map(({ fill, shape, text }) => `${fill} ${shape} ${text}`), [
+      "blue dot sending", "blue ring retrying 1", "green dot sent 1 at 2 Jan 14:32:05",
+    ], label);
+    // The device list only hears of the end.
+    assert.deepEqual(second.store.recorded.map(({ ok }) => ok), [true], label);
+
+    // It never works: the third attempt was the last.
+    const never = createRepeatingNode({ answer: () => error });
+    const [failed] = await input(never.node, { payload: "x" });
+    assert.deepEqual(never.requests.map(({ at }) => at), [0, 10, 45], label);
+    assert.equal(failed[1].webPush.results[0].attempts, 3, label);
+    assert.equal(failed[1].webPush.error, "no notification was accepted", label);
+    assert.deepEqual(never.store.recorded.map(({ ok }) => ok), [false], label);
+    assert.equal(never.store.recorded.length, 1, "three attempts are one failure");
+  }
+});
+
+test("what would fail again is not repeated", async () => {
+  const lasting = [
+    ...[400, 401, 403, 404, 410, 413].map(refuse),
+    networkError("CERT_HAS_EXPIRED"), networkError("ERR_TLS_CERT_ALTNAME_INVALID"), new Error("odd"),
+    Object.assign(new Error("push message could not be prepared"), { local: true, code: "ETIMEDOUT" }),
+  ];
+  for (const error of lasting) {
+    const { node, requests, timing } = createRepeatingNode({ answer: () => error });
+    const [outputs] = await input(node, { payload: "x" });
+    const label = error.statusCode ?? error.code ?? error.message;
+    assert.equal(requests.length, 1, label);
+    assert.deepEqual(timing.waits, [], label);
+    assert.equal("attempts" in outputs[1].webPush.results[0], false, label);
+  }
+});
+
+test("only the devices that were not reached are tried again", async () => {
+  const { node, requests } = createRepeatingNode({
+    names: ["A", "B", "C", "D"],
+    answer: ({ name }, attempt) => {
+      if (name === "B") return attempt < 3 ? refuse(503) : undefined;
+      if (name === "C") return refuse(410);
+      if (name === "D") return attempt < 2 ? networkError("ENOTFOUND") : undefined;
+      return undefined;
+    },
+  });
+  const [outputs] = await input(node, { payload: "x" });
+  assert.deepEqual(requests.map(({ name, at }) => `${name} ${at}`), ["A 0", "B 0", "C 0", "D 0", "B 10", "D 10", "B 45"]);
+  assert.deepEqual(outputs[0].webPush.results.map(({ name, ok, attempts }) => ({ name, ok, attempts })), [
+    { name: "A", ok: true, attempts: undefined },
+    { name: "B", ok: true, attempts: 3 },
+    { name: "C", ok: false, attempts: undefined },
+    { name: "D", ok: true, attempts: 2 },
+  ]);
+  assert.deepEqual(node.statusCalls.filter(({ text }) => text.startsWith("retrying")).map(({ text }) => text), ["retrying 2", "retrying 1"]);
+});
+
+test("a push service that names a pause gets it, or is not asked again", async () => {
+  const askFor = (retryAfter) => Object.assign(refuse(429), { headers: { "retry-after": retryAfter } });
+  const timesFor = async (retryAfter) => {
+    const { node, requests, timing } = createRepeatingNode({ answer: (request, attempt) => (attempt === 1 ? askFor(retryAfter) : undefined) });
+    await input(node, { payload: "x" });
+    return { at: requests.map(({ at }) => at), waited: timing.elapsed / 1000 };
+  };
+  assert.deepEqual(await timesFor("5"), { at: [0, 10], waited: 10 });
+  // Too long for the second attempt, but in time for the third.
+  assert.deepEqual(await timesFor("30"), { at: [0, 45], waited: 45 });
+  // Longer than the message is held back: there is nothing to wait for.
+  assert.deepEqual(await timesFor("120"), { at: [0], waited: 0 });
+  // A date, and texts that are neither.
+  assert.deepEqual(await timesFor(new Date(Date.now() + 25_000).toUTCString()), { at: [0, 45], waited: 45 });
+  assert.deepEqual(await timesFor(new Date(Date.now() + 3_600_000).toUTCString()), { at: [0], waited: 0 });
+  assert.deepEqual(await timesFor(new Date(Date.now() - 60_000).toUTCString()), { at: [0, 10], waited: 10 });
+  assert.deepEqual(await timesFor("soon"), { at: [0, 10], waited: 10 });
+});
+
+test("a message is not repeated beyond its time to live", async () => {
+  const requestsWith = async (ttl) => {
+    const { node, requests } = createRepeatingNode({ answer: () => refuse(503), config: { ttl } });
+    await input(node, { payload: "x" });
+    return requests.map(({ at, ttl: sent }) => `${at}:${sent}`);
+  };
+  // "Deliver at once or drop."
+  assert.deepEqual(await requestsWith("0"), ["0:0"]);
+  assert.deepEqual(await requestsWith("10"), ["0:10"]);
+  // The seconds that have passed count as well.
+  assert.deepEqual(await requestsWith("30"), ["0:30", "10:20"]);
+  assert.deepEqual(await requestsWith("60"), ["0:60", "10:50", "45:15"]);
+  // Without a TTL the push library uses its own.
+  assert.deepEqual(await requestsWith(""), ["0:undefined", "10:undefined", "45:undefined"]);
+});
+
+test("no attempt starts later than a minute after the first", async () => {
+  // Every request takes as long as the node waits for an answer.
+  const timing = createTiming();
+  const names = Array.from({ length: 25 }, (value, index) => `Device ${index}`);
+  const slow = createRepeatingNode({ names, timing, answer: () => new Error("Socket timeout") });
+  const node = createSendNode({
+    configNode: slow.configNode,
+    timing,
+    sendPush: async () => {
+      // Ten requests run side by side, so the first of ten moves the clock.
+      timing.running = (timing.running ?? 0) + 1;
+      if (timing.running % 10 === 1) timing.elapsed += 15_000;
+      timing.last = timing.elapsed;
+      throw new Error("Socket timeout");
+    },
+  });
+  const [outputs] = await input(node, { payload: "x" });
+  // Three rounds of ten took 45 seconds. After the pause there was time for
+  // one more round, and what did not fit into the minute was left alone.
+  assert.deepEqual(timing.waits, [5000]);
+  const attempts = outputs[1].webPush.results.map((result) => result.attempts ?? 1);
+  assert.ok(attempts.includes(2) && attempts.includes(1), JSON.stringify(attempts));
+  assert.ok(timing.last <= 75_000, `the last request ended after ${timing.last} ms`);
+});
+
+test("a device that was blocked or removed in the meantime is not tried again", async () => {
+  const { store, devices } = await createDeviceStore(["A", "B", "C"]);
+  const timing = createTiming();
+  const wait = timing.wait;
+  timing.wait = async (ms) => {
+    if (timing.waits.length === 0) {
+      await store.setBlocked([devices[0].id], true);
+      await store.removeByIds([devices[1].id]);
+    }
+    return wait(ms);
+  };
+  const { node, requests } = createRepeatingNode({ store, timing, answer: () => refuse(503) });
+  const [outputs] = await input(node, { payload: "x" });
+  assert.deepEqual(requests.map(({ name, at }) => `${name} ${at}`), ["A 0", "B 0", "C 0", "C 10", "C 45"]);
+  assert.deepEqual(outputs[1].webPush.results.map(({ error }) => error), Array(3).fill("push service answered HTTP 503"));
+
+  // A device that the flow brings along is in no store, so the store has no say.
+  const guest = createRepeatingNode({ names: [], config: { target: "msg" }, answer: (request, attempt) => (attempt === 1 ? refuse(503) : undefined) });
+  const [guestOutputs] = await input(guest.node, { payload: "x", subscription: { ...createSubscription(), name: "Guest" } });
+  assert.deepEqual(guest.requests.map(({ name, at }) => `${name} ${at}`), ["Guest 0", "Guest 10"]);
+  assert.equal(guestOutputs[0].webPush.results[0].attempts, 2);
+});
+
+test("a repeated message does not undo a newer one with the same tag or topic", async () => {
+  const run = async ({ older, newer }) => {
+    const store = createMemoryStore([{ ...createSubscription(), name: "Phone" }]);
+    const configNode = createConfigNode({ store });
+    const timing = createTiming();
+    const arrived = [];
+    // The alarm and the all-clear come from two send nodes of one config node.
+    const second = createRepeatingNode({ configNode, answer: ({ body }) => { arrived.push(body); return undefined; } });
+    const first = createRepeatingNode({
+      configNode,
+      timing: { ...timing, clock: () => timing.elapsed, async wait(ms) {
+        if (timing.elapsed === 0) await input(second.node, newer);
+        return timing.wait(ms);
+      } },
+      answer: ({ body }, attempt) => {
+        if (attempt === 1) return refuse(503);
+        arrived.push(body);
+        return undefined;
+      },
+    });
+    const [outputs] = await input(first.node, older);
+    return { arrived, result: (outputs[0] ?? outputs[1]).webPush.results[0], recorded: store.recorded.map(({ ok }) => ok) };
+  };
+
+  const replaced = { endpointHost: "fcm.googleapis.com", name: "Phone", ok: false, statusCode: 503, expired: false, error: "replaced by a newer message" };
+  assert.deepEqual(await run({ older: { payload: { body: "Alarm", tag: "smoke" } }, newer: { payload: { body: "All clear", tag: "smoke" } } }), {
+    arrived: ["All clear"],
+    result: replaced,
+    // The device itself was reached: no failure is noted for it.
+    recorded: [true],
+  });
+  assert.deepEqual((await run({
+    older: { payload: "Alarm", pushOptions: { topic: "smoke" } }, newer: { payload: "All clear", pushOptions: { topic: "smoke" } },
+  })).arrived, ["All clear"]);
+
+  // Messages that say nothing about each other both arrive.
+  for (const [older, newer] of [
+    [{ payload: "One" }, { payload: "Two" }],
+    [{ payload: { body: "One", tag: "a" } }, { payload: { body: "Two", tag: "b" } }],
+    [{ payload: { body: "One", tag: "a" } }, { payload: "Two", pushOptions: { topic: "a" } }],
+  ]) {
+    const { arrived, result } = await run({ older, newer });
+    assert.deepEqual(arrived, ["Two", "One"]);
+    assert.equal(result.attempts, 2);
+  }
+});
+
+test("a repeated message does not stop a newer one that has not arrived yet", async () => {
+  const configNode = createConfigNode({ store: createMemoryStore([{ ...createSubscription(), name: "Phone" }]) });
+  const arrived = [];
+  const answer = ({ body }, attempt) => {
+    if (attempt === 1) return refuse(503);
+    arrived.push(body);
+    return undefined;
+  };
+  // The all-clear comes while the alarm waits, and fails at first just like it.
+  const allClearWaits = Promise.withResolvers();
+  const alarmArrived = Promise.withResolvers();
+  const second = createRepeatingNode({
+    configNode,
+    answer,
+    timing: { ...createTiming(), async wait() {
+      allClearWaits.resolve();
+      await alarmArrived.promise;
+      return true;
+    } },
+  });
+  let allClear;
+  const first = createRepeatingNode({
+    configNode,
+    answer,
+    timing: { ...createTiming(), async wait() {
+      allClear = input(second.node, { payload: { body: "All clear", tag: "smoke" } });
+      await allClearWaits.promise;
+      return true;
+    } },
+  });
+  const [alarmOutputs] = await input(first.node, { payload: { body: "Alarm", tag: "smoke" } });
+  alarmArrived.resolve();
+  const [allClearOutputs] = await allClear;
+  assert.deepEqual(arrived, ["Alarm", "All clear"]);
+  for (const [msg] of [alarmOutputs, allClearOutputs]) {
+    assert.deepEqual(msg.webPush.results.map(({ ok, attempts }) => ({ ok, attempts })), [{ ok: true, attempts: 2 }]);
+  }
+});
+
+test("a message that is done is forgotten", async () => {
+  // Otherwise the list of messages under way would grow with every message.
+  const configNode = createConfigNode({ store: createMemoryStore([createSubscription()]) });
+  const { deliveryOrder } = configNode;
+  const begun = [];
+  deliveryOrder.begin = (labels) => {
+    begun.push(DeliveryOrder.prototype.begin.call(deliveryOrder, labels));
+    return begun.at(-1);
+  };
+  const { node } = createRepeatingNode({ configNode, answer: () => undefined });
+  await input(node, { payload: { body: "One", tag: "door" } });
+  await input(node, { payload: { body: "Two", tag: "door" } });
+  assert.equal(begun.length, 2);
+  assert.equal(begun[0].replacedAt.size, 0, "the first message was still looked at");
+});
+
+test("a node that closes does not keep a message waiting", async (t) => {
+  const warnings = [];
+  const noteWarning = (warning) => warnings.push(`${warning.name}: ${warning.message}`);
+  process.on("warning", noteWarning);
+  t.after(() => process.off("warning", noteWarning));
+
+  // With the real clock: the test would take 45 seconds if the node waited.
+  // Many messages may wait at once, more than Node.js expects of an event.
+  const { node, requests } = createRepeatingNode({ answer: () => refuse(503), timing: {} });
+  const messages = Array.from({ length: 12 }, () => input(node, { payload: "x" }));
+  while (node.statusCalls.filter(({ text }) => text.startsWith("retrying")).length < messages.length) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  await new Promise((resolve) => node.handlers.get("close")(resolve));
+  for (const [outputs] of await Promise.all(messages)) {
+    assert.equal(outputs[1].webPush.results[0].error, "push service answered HTTP 503");
+  }
+  assert.equal(requests.length, messages.length);
+  assert.deepEqual(warnings.filter((warning) => warning.startsWith("MaxListeners")), []);
+  // The status belongs to the node that took over.
+  assert.deepEqual(node.statusCalls.at(-1), { fill: "blue", shape: "ring", text: "retrying 1" });
 });

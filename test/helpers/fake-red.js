@@ -2,6 +2,8 @@
 
 const { EventEmitter } = require("node:events");
 
+const plainPath = (path) => path.toLowerCase().replace(/\/$/, "");
+
 function createFakeHttp() {
   const routes = [];
   // Like Express: the last callback is the handler, the ones before it are
@@ -9,7 +11,11 @@ function createFakeHttp() {
   const register = (method) => (path, ...callbacks) => {
     const chain = callbacks.flat(Infinity);
     routes.push({ method, path, handler: chain.at(-1), chain });
-    app._router.stack.push({ route: { path, stack: chain.map((handle) => ({ handle })) } });
+    app._router.stack.push({
+      // Like Express: without regard to case and to a slash at the end.
+      match: (requested) => plainPath(requested) === plainPath(path),
+      route: { path, methods: { [method.toLowerCase()]: true }, stack: chain.map((handle) => ({ handle })) },
+    });
   };
   const findRoute = (method, path) => routes.find((route) => route.method === method && route.path === path
     && app._router.stack.some((layer) => layer.route.stack.at(-1).handle === route.handler));
@@ -53,7 +59,9 @@ function createFakeRed({ nodes = {}, settings = {}, context = {}, env = {}, cont
     settings,
     httpNode,
     httpAdmin,
+    events: new EventEmitter(),
     propertyReads: [],
+    flow: [],
     auth: { needsPermission: () => (req, res, next) => next() },
     util: {
       // As in Node-RED: with a callback the result arrives there, for the
@@ -118,6 +126,10 @@ function createFakeRed({ nodes = {}, settings = {}, context = {}, env = {}, cont
       },
       getNode(id) {
         return nodes[id] || null;
+      },
+      /** The configurations of the deployed flow; tests fill RED.flow. */
+      eachNode(callback) {
+        RED.flow.forEach(callback);
       },
       registerType(type, constructor, options) {
         registeredTypes.set(type, constructor);

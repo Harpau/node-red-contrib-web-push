@@ -17,9 +17,11 @@
     <dd>Title of the notification, unless <code>msg.payload.title</code> sets one. A notification
       without a title is not sent.</dd>
     <dt>Click URL <span class="property-type">string</span></dt>
-    <dd>Address that a tap on the notification opens, unless <code>msg.payload.url</code> names
-      another one. It has to be an absolute address (<code>https://...</code>) that the device can
-      reach. Left empty, a tap opens the subscription page.</dd>
+    <dd>What a tap on the notification opens, unless <code>msg.payload.url</code> names something
+      else: an address that the device can reach (<code>https://...</code>), or a path such as
+      <code>/dashboard</code>. A path belongs to the host name under which the device opened the
+      subscription page. With an empty field the <b>Click URL</b> of the config node applies, and
+      without that one a tap opens the subscription page.</dd>
     <dt>Icon URL <span class="property-type">string</span></dt>
     <dd>Absolute address of a small picture that is shown next to the text, unless
       <code>msg.payload.icon</code> names another one. The device loads the picture itself, so it
@@ -54,16 +56,16 @@
     of the field chooses the kind: a text, a property of <code>msg</code>, a value of the flow or
     global context, or an environment variable. With <code>msg.</code> and <code>heading</code>,
     for example, the title is <code>msg.heading</code>. A place that holds nothing counts as an
-    empty field: no icon, a tap that opens the subscription page, and without a title nothing is
-    sent. What <code>msg.payload</code> sets itself comes first, as with a text.</p>
+    empty field: no icon, the click URL of the config node, and without a title nothing is sent.
+    What <code>msg.payload</code> sets itself comes first, as with a text.</p>
 
   <h3>Inputs</h3>
   <dl class="message-properties">
-    <dt>payload <span class="property-type">string | number | object</span></dt>
-    <dd>A string or a number becomes the text of the notification. An object may set:
+    <dt>payload <span class="property-type">string | number | boolean | object</span></dt>
+    <dd>A string, a number or a boolean becomes the text of the notification. An object may set:
       <ul>
         <li><code>title</code>, <code>body</code>: title and text</li>
-        <li><code>url</code>: address that a tap opens</li>
+        <li><code>url</code>: address or path that a tap opens, see <b>Click URL</b></li>
         <li><code>icon</code>, <code>image</code>: addresses of a small and of a large picture</li>
         <li><code>tag</code>: see <b>Tag</b></li>
         <li><code>badge</code>: number at the icon of the app, <code>0</code> removes it</li>
@@ -73,8 +75,8 @@
         <li><code>data</code>: any JSON value for the service worker</li>
       </ul>
       A <code>title</code>, <code>url</code>, <code>icon</code> or <code>tag</code> that the object
-      leaves out comes from the node settings. Addresses have to be absolute, and the whole
-      notification may be at most 3072 bytes.</dd>
+      leaves out comes from the node settings. The addresses of pictures have to be absolute, and
+      the whole notification may be at most 3072 bytes.</dd>
     <dt class="optional">devices <span class="property-type">string | array | object</span></dt>
     <dd>Only with <b>Send to: Devices by name</b>: takes the place of <b>Devices</b>. A string holds
       names or ids separated by commas, an array one name or id per item. Devices as the
@@ -110,6 +112,7 @@
         <li><code>name</code>, <code>id</code>: name and id of the device. The name is missing if
           the device has none, the id for subscriptions from <code>msg.subscription</code>.</li>
         <li><code>statusCode</code>: HTTP status of the push service, if it answered</li>
+        <li><code>attempts</code>: number of attempts, if it took more than one</li>
         <li><code>error</code>: after a failure, its reason, see below</li>
         <li><code>expired</code>: after a failure, <code>true</code> if the push service reported
           the subscription as gone (HTTP 404 or 410)</li>
@@ -137,6 +140,9 @@
       service. <code>429</code>: too many messages in a short time.</li>
     <li><code>push service not reachable</code>, <code>push service timed out</code>: Node-RED did
       not get through to the push service. Check the internet connection of the machine.</li>
+    <li><code>replaced by a newer message</code>: while this notification waited for another
+      attempt, a newer one with the same tag or topic got through to the push service of the
+      device. The older one was then given up.</li>
     <li>Any other text: nothing was sent for that subscription. If the cause is on this machine,
       the Node-RED log names it.</li>
   </ul>
@@ -148,6 +154,17 @@
     <code>tag</code> does not replace an older notification there. <code>badge</code> sets the
     number at the icon of a home screen app, as on iPhone and iPad; where the system has no such
     number, it is ignored.</p>
+  <p><b>Further attempts.</b> What fails for a passing reason is tried again up to two times
+    within a minute: when a push service is overloaded (HTTP 429) or has an error of its own (HTTP
+    5xx), and when the network has no way to it. Only the devices concerned get another attempt,
+    and a pause that a push service asks for is respected. The message leaves the node after the
+    last attempt; until then the status shows for example <code>retrying 2</code>. The TTL counts
+    from the first attempt, and a deploy ends the waiting. Test notifications are sent only
+    once.</p>
+  <p>A repeated notification can arrive after a newer one, and it arrives twice if only the answer
+    of the push service got lost. Where only the latest state counts, give the messages a
+    <b>Tag</b> or a <b>Topic</b>: an older message is not repeated once a newer one with the same
+    tag or topic got through.</p>
   <p><b>Blocked devices</b> get nothing and do not appear in the results. If every device that
     would get the message is blocked, the message goes to the second output.</p>
   <p><b>Names are no protection.</b> A device chooses its own name on the subscription page and
@@ -158,6 +175,8 @@
     its day and time, written like in the Node-RED log: <code>sent 2 at 20 Dec 14:32:05</code>.
     Green: every device was served. Yellow: some failed, as in <code>sent 1, failed 1</code>.
     Red: all failed, as in <code>failed 2</code>, or nothing was sent, and the text says why.
+    Blue: under way, and with a ring, as in <code>retrying 2</code>, two devices wait for another
+    attempt.
     <code>unknown 1</code> in that text means that one name matched no device.
     <code>missing config</code> and <code>invalid config</code>: the config node is missing, or
     its subject or keys are not valid; the Node-RED log names the reason. Status texts and error

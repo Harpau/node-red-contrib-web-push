@@ -17,8 +17,11 @@
       <code>/api</code> verschiebt die Seite dort nach <code>/api/web-push/</code>. Der Dialog
       zeigt die Adresse in der Zeile <b>Seite</b>. Ein Pfad besteht aus Buchstaben, Ziffern,
       <code>-</code> und <code>_</code>, in einem oder mehreren Teilen, die ein <code>/</code>
-      trennt, und jeder Subscribe-Node braucht einen eigenen. Den Pfad festlegen, bevor sich
-      Geräte anmelden: Ein Gerät, das sich unter einem anderen Pfad angemeldet hat, behält seine
+      trennt. Jeder Subscribe-Node braucht einen eigenen; der Dialog sagt, wenn ein anderer Node
+      denselben Pfad verwendet. Die Pfade des Node-RED-Editors, zum Beispiel <code>/flows</code>
+      oder <code>/settings</code>, sind belegt, solange <code>httpAdminRoot</code> und
+      <code>httpNodeRoot</code> gleich sind, wie es voreingestellt ist. Den Pfad festlegen, bevor
+      sich Geräte anmelden: Ein Gerät, das sich unter einem anderen Pfad angemeldet hat, behält seine
       Anmeldung, aber seine App auf dem Home-Bildschirm und das Antippen seiner
       Benachrichtigungen führen zur alten Adresse.</dd>
     <dt class="optional">Adresse <span class="property-type">string</span></dt>
@@ -103,12 +106,23 @@
     <code>404</code>, bis die Einstellung berichtigt und übernommen ist (deploy). Bei
     <code>invalid config</code> nennt das Node-RED-Log, was am Subject oder an den Schlüsseln des
     Konfigurations-Nodes nicht stimmt.<br>
+    Rot, <code>path already in use</code>: Ein anderer Node oder der Node-RED-Editor beantwortet
+    Anfragen an diesen Pfad zuerst, Geräte können die Seite deshalb nicht benutzen. Das
+    Node-RED-Log nennt, wer es ist. Einen anderen Pfad wählen.<br>
     Rot, <code>store error</code>: Die Datei mit den Anmeldungen ließ sich nicht lesen oder
     schreiben. Das Node-RED-Log nennt die Ursache, und der Node arbeitet ohne Übernahme (deploy)
     wieder, sobald die Ursache behoben ist.</p>
   <p><b>Geräte.</b> Die Geräteliste im Konfigurations-Node zeigt, wer sich angemeldet hat. Dort
     lassen sich Geräte umbenennen, testen, sperren und entfernen. Einem gesperrten Gerät sagt die
     Seite, dass es gesperrt ist, und für seine Besuche wird keine Nachricht gesendet.</p>
+  <p><b>Abmelden</b> auf der geöffneten Seite wirkt auf dem Gerät sofort, auch wenn Node-RED in
+    diesem Moment nicht erreichbar ist. Die Seite sagt es Node-RED dann beim nächsten Öffnen. Bis
+    dahin bleibt das Gerät in der Liste; eine Benachrichtigung, die in der Zwischenzeit an es
+    geht, schlägt fehl, und das Gerät wird entfernt.</p>
+  <p><b>Abgewiesene Browser.</b> Sagt die Seite, dass der Push-Dienst des Browsers am Server nicht
+    zugelassen ist, nennt das Node-RED-Log den Rechnernamen dieses Dienstes, höchstens einmal pro
+    Stunde. Ist es ein eigener Push-Dienst, den Namen im Konfigurations-Node bei
+    <b>Push-Dienste</b> eintragen.</p>
   <p><b>Neue VAPID-Schlüssel.</b> Nach der Übernahme neuer Schlüssel meldet sich ein Gerät von
     selbst neu an, wenn es die Seite das nächste Mal öffnet, und behält Eintrag und Namen.
     Verlangt der Browser dafür ein Antippen, sagt die Seite das.</p>

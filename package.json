@@ -1,6 +1,6 @@
 {
   "name": "@compeso/node-red-contrib-web-push",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "Self-hosted Web Push (VAPID) notifications for Node-RED, without third-party accounts or apps.",
   "license": "MIT",
   "type": "commonjs",
@@ -14,7 +14,9 @@
   ],
   "scripts": {
     "test": "node --test",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-exclude=\"test/**\" --test-coverage-lines=95",
     "test:integration": "node --test \"test/integration/*.test.js\"",
+    "test:browser": "node --test \"test/browser/*.test.js\"",
     "pack:check": "npm pack --dry-run",
     "icons": "node scripts/render-icons.js"
   },

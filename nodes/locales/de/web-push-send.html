@@ -19,9 +19,11 @@
     <dd>Titel der Benachrichtigung, wenn <code>msg.payload.title</code> keinen setzt. Eine
       Benachrichtigung ohne Titel wird nicht gesendet.</dd>
     <dt>Klick-URL <span class="property-type">string</span></dt>
-    <dd>Adresse, die ein Antippen der Benachrichtigung öffnet, wenn <code>msg.payload.url</code>
-      keine andere nennt. Sie muss eine vollständige Adresse sein (<code>https://...</code>), die
-      das Gerät erreichen kann. Bleibt das Feld leer, öffnet das Antippen die Anmeldeseite.</dd>
+    <dd>Was ein Antippen der Benachrichtigung öffnet, wenn <code>msg.payload.url</code> nichts
+      anderes nennt: eine Adresse, die das Gerät erreichen kann (<code>https://...</code>), oder
+      ein Pfad wie <code>/dashboard</code>. Ein Pfad gehört zu dem Rechnernamen, unter dem das
+      Gerät die Anmeldeseite geöffnet hat. Bei leerem Feld gilt die <b>Klick-URL</b> des
+      Konfigurations-Nodes, und ohne diese öffnet das Antippen die Anmeldeseite.</dd>
     <dt>Icon-URL <span class="property-type">string</span></dt>
     <dd>Vollständige Adresse eines kleinen Bildes, das neben dem Text erscheint, wenn
       <code>msg.payload.icon</code> keine andere nennt. Das Gerät lädt das Bild selbst, es muss
@@ -59,17 +61,18 @@
     <code>msg</code>, ein Wert des Flow- oder des globalen Kontexts oder eine Umgebungsvariable.
     Mit <code>msg.</code> und <code>heading</code> ist der Titel zum Beispiel
     <code>msg.heading</code>. Eine Stelle, die nichts enthält, zählt wie ein leeres Feld: kein
-    Icon, ein Antippen öffnet die Anmeldeseite, und ohne Titel wird nichts gesendet. Was
+    Icon, die Klick-URL des Konfigurations-Nodes, und ohne Titel wird nichts gesendet. Was
     <code>msg.payload</code> selbst setzt, geht wie bei einem Text vor.</p>
 
   <h3>Eingangsdaten</h3>
   <dl class="message-properties">
-    <dt>payload <span class="property-type">string | number | object</span></dt>
-    <dd>Eine Zeichenkette oder eine Zahl wird zum Text der Benachrichtigung. Ein Objekt kann
-      setzen:
+    <dt>payload <span class="property-type">string | number | boolean | object</span></dt>
+    <dd>Eine Zeichenkette, eine Zahl oder ein Wahrheitswert wird zum Text der Benachrichtigung.
+      Ein Objekt kann setzen:
       <ul>
         <li><code>title</code>, <code>body</code>: Titel und Text</li>
-        <li><code>url</code>: Adresse, die ein Antippen öffnet</li>
+        <li><code>url</code>: Adresse oder Pfad, den ein Antippen öffnet, siehe
+          <b>Klick-URL</b></li>
         <li><code>icon</code>, <code>image</code>: Adressen eines kleinen und eines großen
           Bildes</li>
         <li><code>tag</code>: siehe <b>Tag</b></li>
@@ -81,8 +84,8 @@
         <li><code>data</code>: ein beliebiger JSON-Wert für den Service Worker</li>
       </ul>
       Fehlen <code>title</code>, <code>url</code>, <code>icon</code> oder <code>tag</code> im
-      Objekt, gelten die Einstellungen des Nodes. Adressen müssen vollständig sein, und die ganze
-      Benachrichtigung darf höchstens 3072 Bytes groß sein.</dd>
+      Objekt, gelten die Einstellungen des Nodes. Die Adressen von Bildern müssen vollständig
+      sein, und die ganze Benachrichtigung darf höchstens 3072 Bytes groß sein.</dd>
     <dt class="optional">devices <span class="property-type">string | array | object</span></dt>
     <dd>Nur bei <b>Senden an: Geräte per Name</b>: ersetzt das Feld <b>Geräte</b>. Eine
       Zeichenkette enthält Namen oder IDs, durch Kommas getrennt, ein Array je Eintrag einen Namen
@@ -120,6 +123,7 @@
         <li><code>name</code>, <code>id</code>: Name und ID des Geräts. Der Name fehlt, wenn das
           Gerät keinen hat, die ID bei Anmeldungen aus <code>msg.subscription</code>.</li>
         <li><code>statusCode</code>: HTTP-Status des Push-Dienstes, wenn er geantwortet hat</li>
+        <li><code>attempts</code>: Zahl der Versuche, wenn es mehr als einer war</li>
         <li><code>error</code>: nach einem Fehlschlag dessen Grund, siehe unten</li>
         <li><code>expired</code>: nach einem Fehlschlag <code>true</code>, wenn der Push-Dienst
           die Anmeldung als erloschen gemeldet hat (HTTP 404 oder 410)</li>
@@ -148,6 +152,9 @@
       <code>429</code>: zu viele Nachrichten in kurzer Zeit.</li>
     <li><code>push service not reachable</code>, <code>push service timed out</code>: Node-RED
       ist nicht bis zum Push-Dienst durchgekommen. Die Internetverbindung des Rechners prüfen.</li>
+    <li><code>replaced by a newer message</code>: Während diese Benachrichtigung auf einen
+      weiteren Versuch wartete, kam eine neuere mit demselben Tag oder Topic beim Push-Dienst des
+      Geräts an. Die ältere wurde dann aufgegeben.</li>
     <li>Jeder andere Text: Für diese Anmeldung wurde nichts gesendet. Liegt die Ursache auf diesem
       Rechner, nennt das Node-RED-Log sie.</li>
   </ul>
@@ -160,6 +167,17 @@
     Benachrichtigung. <code>badge</code> setzt die Zahl am Symbol einer App auf dem
     Home-Bildschirm, wie auf iPhone und iPad. Wo das System keine solche Zahl kennt, bleibt die
     Angabe ohne Wirkung.</p>
+  <p><b>Weitere Versuche.</b> Was aus einem vorübergehenden Grund scheitert, wird innerhalb einer
+    Minute bis zu zweimal erneut versucht: wenn ein Push-Dienst überlastet ist (HTTP 429) oder
+    selbst einen Fehler hat (HTTP 5xx) und wenn das Netz keinen Weg zu ihm hat. Nur die betroffenen
+    Geräte sind noch einmal an der Reihe, und eine Pause, um die ein Push-Dienst bittet, wird
+    eingehalten. Erst nach dem letzten Versuch verlässt die Nachricht den Node; bis dahin zeigt der
+    Status zum Beispiel <code>retrying 2</code>. Die TTL zählt ab dem ersten Versuch, und eine
+    Übernahme (deploy) beendet das Warten. Testnachrichten werden nur einmal gesendet.</p>
+  <p>Eine wiederholte Benachrichtigung kann nach einer neueren ankommen, und sie kommt zweimal an,
+    wenn nur die Antwort des Push-Dienstes verloren ging. Wo nur der letzte Stand zählt, den
+    Nachrichten einen <b>Tag</b> oder ein <b>Topic</b> geben: Eine ältere Nachricht wird nicht
+    wiederholt, sobald eine neuere mit demselben Tag oder Topic durchgekommen ist.</p>
   <p><b>Gesperrte Geräte</b> erhalten nichts und erscheinen nicht in den Ergebnissen. Ist jedes
     Gerät gesperrt, das die Nachricht erhalten würde, geht sie an den zweiten Ausgang.</p>
   <p><b>Namen sind kein Schutz.</b> Ein Gerät wählt seinen Namen auf der Anmeldeseite selbst und
@@ -170,7 +188,9 @@
     letzten Nachricht mit Tag und Uhrzeit, geschrieben wie im Node-RED-Log:
     <code>sent 2 at 20 Dec 14:32:05</code>. Grün: Jedes Gerät wurde bedient. Gelb: Ein Teil ist
     fehlgeschlagen, wie bei <code>sent 1, failed 1</code>. Rot: Alles ist fehlgeschlagen, wie bei
-    <code>failed 2</code>, oder nichts wurde gesendet, und der Text nennt den Grund.
+    <code>failed 2</code>, oder nichts wurde gesendet, und der Text nennt den Grund. Blau: Der
+    Versand läuft, und mit einem Ring, wie bei <code>retrying 2</code>, warten zwei Geräte auf
+    einen weiteren Versuch.
     <code>unknown 1</code> in diesem Text bedeutet, dass ein Name auf kein Gerät gepasst hat.
     <code>missing config</code> und <code>invalid config</code>: Der Konfigurations-Node fehlt,
     oder sein Subject oder seine Schlüssel sind ungültig; das Node-RED-Log nennt den Grund.

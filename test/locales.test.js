@@ -305,7 +305,7 @@ test("code terms and property names of the help fit the default width of the sid
 test("the help names the fields of a dialog by their labels", () => {
   // The labels of the fields that the help explains under "Properties".
   const PROPERTIES = {
-    "web-push-config": ["label.subject", "label.publicKey", "label.privateKey", "label.maxSubscriptions", "label.endpoints"],
+    "web-push-config": ["label.subject", "label.publicKey", "label.privateKey", "label.maxSubscriptions", "label.clickUrl", "label.pushServices"],
     "web-push-subscribe": ["label.path", "label.publicUrl", "label.title", "label.language", "label.code", "label.maxNewPerHour"],
     "web-push-send": ["label.target", "label.devices", "label.title", "label.url", "label.icon", "label.tag", "label.ttl", "label.urgency", "label.topic"],
     "web-push-devices": ["label.action"],
@@ -333,9 +333,9 @@ test("the hints below the fields look the same in all four dialogs", () => {
 });
 
 test("a long text of a dialog stands where it wraps, so that Node-RED does not open the dialog wider than the window", () => {
-  // A hint and the long label of the check box take the width of the dialog
-  // and ask for none of their own ("contain"). A box of Node-RED ("form-tips")
-  // brings its own limit.
+  // A hint takes the width of the dialog and asks for none of its own
+  // ("contain"), and so can any other element. A box of Node-RED
+  // ("form-tips") brings its own limit.
   const wraps = (element) => /\bclass="[^"]*\b(web-push-hint|form-tips)\b/.test(element.attributes) || /\bstyle="[^"]*\bcontain: inline-size;/.test(element.attributes);
   const long = [];
   for (const set of NODE_SETS) {
@@ -361,9 +361,8 @@ test("a long text of a dialog stands where it wraps, so that Node-RED does not o
       }
     }
   }
-  // Most hints are that long, and so is the label of the check box.
+  // Most hints are that long.
   assert.ok(long.length >= 20, `only ${long.length} long texts`);
-  assert.ok(long.includes("web-push-config.label.allowAnyEndpoint"));
 });
 
 test("what a dialog fills in by itself does not make it wider either", () => {

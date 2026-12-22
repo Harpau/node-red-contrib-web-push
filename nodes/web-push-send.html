@@ -5,6 +5,32 @@
   const SOURCED_FIELDS = ["title", "url", "icon"];
   const SOURCE_TYPES = ["str", "msg", "flow", "global", "env"];
 
+  // Follows parseClickTarget() in lib/notification.js: nothing, an address, or
+  // a path on the server of the page. The config node has the same function.
+  function isClickTarget(value) {
+    const text = String(value === undefined || value === null ? "" : value).trim();
+    const server = "https://device.invalid";
+    try {
+      if (/^\/(?![/\\])/.test(text)) {
+        return new URL(text, server).origin === server;
+      }
+      return text === "" || /^https?:$/.test(new URL(text).protocol);
+    } catch (error) {
+      return false;
+    }
+  }
+
+  // Where the click URL is read from the message or the like, only its name
+  // can be checked here.
+  const isPropertyName = RED.validators.typedInput("urlType");
+  function validateUrl(value, opt) {
+    const type = $("#node-input-urlType").val() || this.urlType || "str";
+    if (type !== "str") {
+      return isPropertyName.call(this, value, opt);
+    }
+    return isClickTarget(value) || (opt ? this._def._("web-push-send.invalid.url") : false);
+  }
+
   RED.nodes.registerType("web-push send", {
     category: "network",
     color: "#E2D96E",
@@ -15,7 +41,7 @@
       devices: { value: "" },
       title: { value: "Node-RED", validate: RED.validators.typedInput("titleType") },
       titleType: { value: "str" },
-      url: { value: "", validate: RED.validators.typedInput("urlType") },
+      url: { value: "", validate: validateUrl },
       urlType: { value: "str" },
       icon: { value: "", validate: RED.validators.typedInput("iconType") },
       iconType: { value: "str" },
@@ -94,7 +120,7 @@
   </div>
   <div class="form-row">
     <label for="node-input-url"><i class="fa fa-link"></i> <span data-i18n="web-push-send.label.url"></span></label>
-    <input type="text" id="node-input-url" style="width: 70%;" placeholder="https://nodered.example.com/ui/">
+    <input type="text" id="node-input-url" style="width: 70%;" placeholder="https://nodered.example.com/dashboard">
     <input type="hidden" id="node-input-urlType">
     <div class="web-push-hint" data-i18n="[html]web-push-send.hint.url"></div>
   </div>

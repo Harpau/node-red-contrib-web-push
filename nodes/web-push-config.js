@@ -3,9 +3,10 @@
 const os = require("node:os");
 const path = require("node:path");
 
-const { buildTestNotification, deliver, requestOptions } = require("../lib/delivery");
+const { DeliveryOrder, buildTestNotification, deliver, requestOptions } = require("../lib/delivery");
 const { describeDevice, describeDevices } = require("../lib/devices");
 const { isCrossSiteRequest, isJsonRequest, readJsonBody } = require("../lib/http-routes");
+const { parseClickTarget } = require("../lib/notification");
 const { generateVapidKeys, sendPush } = require("../lib/push-client");
 const {
   ID_PATTERN,
@@ -13,7 +14,7 @@ const {
   defaultStorePath,
   describeStoreError,
 } = require("../lib/subscription-store");
-const { cleanDeviceName } = require("../lib/subscriptions");
+const { cleanDeviceName, parsePushServices } = require("../lib/subscriptions");
 const { normalizeVapidKey, validateVapidDetails } = require("../lib/vapid");
 
 // Small on purpose: the subscribe page may be reachable by strangers, and
@@ -80,7 +81,6 @@ module.exports = function registerWebPushConfigNode(RED, dependencies = {}) {
     this.name = config.name;
     this.subject = typeof config.subject === "string" ? config.subject.trim() : "";
     this.publicKey = normalizeVapidKey(config.publicKey);
-    this.allowAnyEndpoint = config.allowAnyEndpoint === true;
     this.maxSubscriptions = Number.isInteger(maxSubscriptions) && maxSubscriptions > 0
       ? maxSubscriptions
       : DEFAULT_MAX_SUBSCRIPTIONS;
@@ -91,13 +91,34 @@ module.exports = function registerWebPushConfigNode(RED, dependencies = {}) {
     // Kept in a closure so it never appears on the node object, in logs or in errors.
     this.getVapidDetails = () => ({ subject: this.subject, publicKey: this.publicKey, privateKey });
 
+    // Where a tap leads when the send node names nothing. A value that is no
+    // address must not keep an alarm from being sent, so it is only reported.
+    try {
+      this.clickUrl = parseClickTarget(config.clickUrl, "click URL");
+    } catch (error) {
+      this.warn(`${error.message}: it is ignored, and a tap opens the subscription page`);
+    }
+    this.deliveryOrder = new DeliveryOrder();
+
+    // Push services next to the ones of the known browsers. Whatever is not
+    // named stays blocked, so a mistake here never opens anything.
+    const { hosts, invalid } = parsePushServices(config.pushServices);
+    this.pushServices = hosts;
+    if (invalid.length > 0) {
+      this.warn(`push services: entry ${invalid.join(", ")} of the list names no host and is ignored`);
+    }
+    if (config.allowAnyEndpoint === true) {
+      // The switch of versions before 0.8.0 that let any host in.
+      this.warn("push services: only the ones named in the config node are allowed now, next to those of the known browsers");
+    }
+
     this.store = dependencies.store || new SubscriptionStore({
       filePath: defaultStorePath(resolveUserDir(RED), this.id),
       maxSubscriptions: this.maxSubscriptions,
       warn: (message) => this.warn(message),
     });
 
-    this.subscriptionOptions = () => ({ allowAnyEndpoint: this.allowAnyEndpoint });
+    this.subscriptionOptions = () => ({ pushServices: this.pushServices });
 
     /**
      * Sends a test notification to one device of the store: a fixed one, or
@@ -118,7 +139,7 @@ module.exports = function registerWebPushConfigNode(RED, dependencies = {}) {
         throw httpError(409, "device is blocked");
       }
 
-      const { notification, sendOptions } = buildTestNotification(now(), content);
+      const { notification, sendOptions } = buildTestNotification(now(), { ...content, url: this.clickUrl });
       const outcome = await deliver({
         subscription: entry,
         notification,
@@ -127,7 +148,8 @@ module.exports = function registerWebPushConfigNode(RED, dependencies = {}) {
         send,
       });
       // As in the send node: what fails on this machine goes to the log.
-      const localCause = outcome.localProblem || (outcome.invalid ? outcome.result.error : undefined);
+      const localCause = outcome.localProblem
+        || (outcome.invalid ? `${outcome.result.error} (${outcome.result.endpointHost})` : undefined);
       if (localCause) {
         this.error(`test notification failed before sending: ${localCause}`);
       }

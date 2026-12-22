@@ -150,9 +150,60 @@ test("the private key stays a credential and is not a node property", async () =
   assert.deepEqual(node.problems, []);
   assert.equal(node.subject, "mailto:admin@example.invalid");
   assert.equal(node.maxSubscriptions, 20);
-  assert.equal(node.allowAnyEndpoint, false);
   assert.equal(node.getVapidDetails().privateKey, keys.privateKey);
   assert.equal(Object.values(node).some((value) => value === keys.privateKey), false);
+});
+
+test("a node saved before a field existed works without it", () => {
+  const { node } = setupDevices();
+  assert.deepEqual(node.problems, []);
+  assert.deepEqual(node.warnings, []);
+  assert.equal(node.clickUrl, undefined);
+  assert.deepEqual(node.pushServices, []);
+  // Nor does the switch of older versions leave a trace, as long as it was off.
+  assert.deepEqual(setupDevices({ configOverrides: { allowAnyEndpoint: false } }).node.warnings, []);
+});
+
+test("a click URL that is no address is reported and ignored", () => {
+  for (const clickUrl of ["dashboard", "//evil.example", "/\\evil.example", "javascript:alert(1)", "https://"]) {
+    const { node } = setupDevices({ configOverrides: { clickUrl } });
+    assert.equal(node.clickUrl, undefined, clickUrl);
+    assert.equal(node.warnings.length, 1, clickUrl);
+    assert.match(node.warnings[0], /^click URL must .*: it is ignored, and a tap opens the subscription page$/);
+    // A mistake here must not keep an alarm from being sent.
+    assert.deepEqual(node.problems, [], clickUrl);
+  }
+  for (const clickUrl of ["", "  ", " /dashboard ", "https://nodered.example/dashboard"]) {
+    const { node } = setupDevices({ configOverrides: { clickUrl } });
+    assert.equal(node.clickUrl, clickUrl.trim() || undefined);
+    assert.deepEqual(node.warnings, []);
+  }
+});
+
+test("a push service is allowed by its name, and nothing by the switch of older versions", async () => {
+  const sent = [];
+  const sendPush = async (subscription) => { sent.push(subscription.endpoint); return { statusCode: 201 }; };
+  const own = { ...createSubscription("push.example.com:8443"), name: "Own" };
+  const other = { ...createSubscription("push.example.net"), name: "Other" };
+
+  const named = setupDevices({
+    configOverrides: { pushServices: "push.example.com:8443, user:secret@push.example.net" },
+    sendPush,
+  });
+  assert.deepEqual(named.node.pushServices, ["push.example.com:8443"]);
+  // The position is enough to find the entry, and no password reaches the log.
+  assert.deepEqual(named.node.warnings, ["push services: entry 2 of the list names no host and is ignored"]);
+  assert.deepEqual(named.node.problems, []);
+  const [ownId, otherId] = await addDevices(named.node, own, other);
+  assert.equal((await act(named.RED, ownId, "test")).body.ok, true);
+  assert.equal((await act(named.RED, otherId, "test")).body.error, "subscription endpoint is not a known push service");
+  assert.deepEqual(sent, [own.endpoint]);
+
+  const old = setupDevices({ configOverrides: { allowAnyEndpoint: true }, sendPush });
+  assert.deepEqual(old.node.warnings, ["push services: only the ones named in the config node are allowed now, next to those of the known browsers"]);
+  const [id] = await addDevices(old.node, own);
+  assert.equal((await act(old.RED, id, "test")).body.error, "subscription endpoint is not a known push service");
+  assert.equal(sent.length, 1);
 });
 
 test("the editor endpoint generates a key pair", async () => {
@@ -420,12 +471,27 @@ test("a test notification goes to one device and is noted in the list", async ()
   assert.equal(calls.length, 3);
 });
 
+test("a tap on a test notification leads to the click URL of the config node", async () => {
+  const targets = [];
+  const setupWith = (clickUrl) => setupDevices({
+    configOverrides: { clickUrl },
+    sendPush: async (subscription, payload) => {
+      targets.push(JSON.parse(payload).notification.navigate);
+      return { statusCode: 201 };
+    },
+  });
+  for (const clickUrl of ["/dashboard?room=1", "https://status.example/", ""]) {
+    const { RED, node } = setupWith(clickUrl);
+    const [id] = await addDevices(node, { ...createSubscription(), appUrl: APP_URL });
+    assert.equal((await act(RED, id, "test")).body.ok, true);
+  }
+  // A path belongs to the server under which this device opened the page.
+  assert.deepEqual(targets, ["https://nodered.example/dashboard?room=1", "https://status.example/", APP_URL]);
+});
+
 test("a test notification that fails on this machine is explained in the log, without secrets", async () => {
   let failure;
-  const { RED, node, keys } = setupDevices({
-    configOverrides: { allowAnyEndpoint: true },
-    sendPush: async () => { throw failure; },
-  });
+  const { RED, node, keys } = setupDevices({ sendPush: async () => { throw failure; } });
   const tablet = createSubscription();
   const [tabletId] = await addDevices(node, { ...tablet, name: "Tablet" });
 
@@ -445,13 +511,13 @@ test("a test notification that fails on this machine is explained in the log, wi
   assert.equal(node.errors.length, 1);
   assert.equal((await node.store.getById(tabletId)).failures, 2);
 
-  // An entry that became unusable, here because the option that allowed its host is off again.
+  // An entry that became unusable, here because the config node no longer names its push service.
   const strict = setupDevices({ sendPush: async () => { throw new Error("must not be called"); } });
   const [strangeId] = await addDevices(strict.node, { ...createSubscription("push.example.net"), name: "Strange" });
   const unusable = await act(strict.RED, strangeId, "test");
   assert.equal(unusable.statusCode, 200);
   assert.deepEqual(unusable.body, { ok: false, endpointHost: "push.example.net", error: "subscription endpoint is not a known push service", removed: false });
-  assert.deepEqual(strict.node.errors, ["test notification failed before sending: subscription endpoint is not a known push service"]);
+  assert.deepEqual(strict.node.errors, ["test notification failed before sending: subscription endpoint is not a known push service (push.example.net)"]);
   assert.equal((await strict.node.store.getById(strangeId)).lastError, "subscription endpoint is not a known push service");
 });
 

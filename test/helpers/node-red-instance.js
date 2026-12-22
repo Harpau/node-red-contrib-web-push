@@ -10,9 +10,10 @@ const path = require("node:path");
 const { createVapidKeys } = require("./fixtures");
 
 // Starts a real Node-RED with this package installed, for the tests in
-// test/integration. Node-RED is no dependency of this package: the tests run
-// when it is installed next to it (npm install --no-save node-red) or when
-// NODE_RED_PATH names the folder of an installed node-red package.
+// test/integration and test/browser. Node-RED is no dependency of this
+// package: the tests run when it is installed next to it (npm install
+// --no-save node-red) or when NODE_RED_PATH names the folder of an installed
+// node-red package.
 
 const packageRoot = path.resolve(__dirname, "..", "..");
 const START_TIMEOUT_MS = 60_000;
@@ -146,6 +147,15 @@ function flowUnderTest() {
       urgency: "normal",
     }, [["report"], ["report"]]),
 
+    // What every node of the tab shows as its status, by the id of the node.
+    node("status", "status", 580, { scope: null }, [["keep-status"]]),
+    node("keep-status", "function", 580, {
+      func: 'const all = flow.get("status") || {};\nall[msg.status.source.id] = msg.status.text;\nflow.set("status", all);',
+      outputs: 0,
+    }, []),
+    httpIn("in-status", "get", "/test-flow/status", 640, "read-status"),
+    change("read-status", 640, [{ t: "set", p: "payload", pt: "msg", to: "status", tot: "flow" }], "out"),
+
     node("catch", "catch", 340, { scope: null, uncaught: false }, [["report-error"]]),
     change("report-error", 340, [
       { t: "set", p: "payload", pt: "msg", to: "error.message", tot: "msg" },
@@ -163,8 +173,23 @@ function flowUnderTest() {
  * as "/api". Without it they are served at the root, like the editor.
  * `storeFile` is the content of a store file that exists before the start.
  * `language` is the language setting of the subscribe node.
+ * `config` holds further settings of the config node and `moreNodes` further
+ * nodes of the tab, which Node-RED creates after the others.
+ * `env` holds environment variables that only this Node-RED gets.
  */
-async function startNodeRed({ redJs, extraSettings = "", httpNodeRoot = "", code, maxNewPerHour = 10, maxSubscriptions = 20, storeFile, language = "en" }) {
+async function startNodeRed({
+  redJs,
+  extraSettings = "",
+  httpNodeRoot = "",
+  code,
+  maxNewPerHour = 10,
+  maxSubscriptions = 20,
+  storeFile,
+  language = "en",
+  config = {},
+  moreNodes = [],
+  env = {},
+}) {
   const userDir = fs.mkdtempSync(path.join(os.tmpdir(), "web-push-node-red-"));
   const storePath = path.join(userDir, "web-push", "cfg1.json");
   if (storeFile !== undefined) {
@@ -203,7 +228,9 @@ async function startNodeRed({ redJs, extraSettings = "", httpNodeRoot = "", code
       subject: "mailto:admin@example.invalid",
       publicKey: keys.publicKey,
       maxSubscriptions,
-      allowAnyEndpoint: false,
+      clickUrl: "",
+      pushServices: "",
+      ...config,
     },
     {
       id: "sub1",
@@ -220,6 +247,7 @@ async function startNodeRed({ redJs, extraSettings = "", httpNodeRoot = "", code
       wires: [[]],
     },
     ...flowUnderTest(),
+    ...moreNodes,
   ]));
   const credentials = { cfg1: { privateKey: keys.privateKey } };
   if (code) {
@@ -232,6 +260,7 @@ async function startNodeRed({ redJs, extraSettings = "", httpNodeRoot = "", code
   let output = "";
   const child = spawn(process.execPath, [redJs, "--userDir", userDir, "--settings", path.join(userDir, "settings.js")], {
     cwd: userDir,
+    env: { ...process.env, ...env },
     stdio: ["ignore", "pipe", "pipe"],
   });
   child.stdout.on("data", (chunk) => { output += chunk; });
@@ -288,6 +317,19 @@ async function startNodeRed({ redJs, extraSettings = "", httpNodeRoot = "", code
       return output;
     },
     request: (options) => request(port, options),
+    /** Deploys what `change(nodes)` makes of the flows, like the editor with "Modified Nodes". */
+    async deploy(change) {
+      const nodes = (await request(port, { path: "/flows" })).json();
+      const answer = await request(port, {
+        method: "POST",
+        path: "/flows",
+        headers: { "Content-Type": "application/json", "Node-RED-Deployment-Type": "nodes" },
+        body: JSON.stringify(change(nodes)),
+      });
+      if (answer.status !== 204) {
+        throw new Error(`deploy failed: HTTP ${answer.status} ${answer.text}`);
+      }
+    },
     /** Subscriptions in the store file of the config node. */
     stored() {
       return fs.existsSync(storePath) ? JSON.parse(fs.readFileSync(storePath, "utf8")).subscriptions : [];

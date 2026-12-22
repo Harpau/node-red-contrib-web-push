@@ -32,6 +32,31 @@
     return /^\/[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*$/.test(withSlash) ? withSlash : null;
   }
 
+  // Another node of the flows that answers under the path of this page, or
+  // null: a second page, or an HTTP In node. Node-RED compares paths without
+  // regard to case. The status of the deployed node covers the rest, such as
+  // a path of the editor or a route with parameters.
+  function nodeOnPath(ownId, mount) {
+    let found = null;
+    RED.nodes.eachNode(function(other) {
+      const flow = RED.nodes.workspace(other.z);
+      if (other.id === ownId || other.d || !flow || flow.disabled) {
+        return true;
+      }
+      let path = null;
+      if (other.type === "web-push subscribe") {
+        path = mountPath(other.path || "/web-push");
+      } else if (other.type === "http in" && other.method === "get") {
+        path = "/" + String(other.url || "").replace(/^\/|\/$/g, "");
+      }
+      if (path !== null && path.toLowerCase() === mount.toLowerCase()) {
+        found = other;
+      }
+      return found === null;
+    });
+    return found;
+  }
+
   // Where settings.js puts the HTTP nodes: "" by default, or a path such as "/api".
   function httpNodeRoot() {
     const root = RED.settings && typeof RED.settings.httpNodeRoot === "string" ? RED.settings.httpNodeRoot : "/";
@@ -140,8 +165,17 @@
     },
     oneditprepare: function() {
       const node = this;
-      const tr = function(key) {
-        return node._("web-push-subscribe." + key);
+      // Fills in the values itself, for the reason given in the config node:
+      // the name of a node may contain the syntax of the translation library.
+      const tr = function(key, values) {
+        const given = values || {};
+        const placeholders = {};
+        Object.keys(given).forEach(function(name) {
+          placeholders[name] = "__" + name + "__";
+        });
+        return node._("web-push-subscribe." + key, placeholders).replace(/__(\w+)__/g, function(match, name) {
+          return Object.prototype.hasOwnProperty.call(given, name) ? String(given[name]) : match;
+        });
       };
 
       // The address of the page: what the Address field says, or the address
@@ -191,6 +225,16 @@
       path.on("change input", showPage);
       address.on("change input", showPage);
       showPage();
+
+      // Of two nodes on the same path only one can be reached.
+      const showConflict = function() {
+        const mount = mountPath(path.val());
+        const other = mount === null ? null : nodeOnPath(node.id, mount);
+        $("#web-push-subscribe-path-conflict").toggle(other !== null)
+          .text(other === null ? "" : tr("hint.pathInUse", { node: RED.utils.getNodeLabel(other, other.id) }));
+      };
+      path.on("change input", showConflict);
+      showConflict();
 
       // What an empty Address field means depends on how this editor was
       // loaded: its own address stands in for the field only with HTTPS.
@@ -242,6 +286,7 @@
     <label for="node-input-path"><i class="fa fa-globe"></i> <span data-i18n="web-push-subscribe.label.path"></span></label>
     <input type="text" id="node-input-path" placeholder="/web-push">
     <div class="web-push-hint" data-i18n="web-push-subscribe.hint.path"></div>
+    <div class="form-tips" id="web-push-subscribe-path-conflict" style="display: none; margin-top: 6px;"></div>
   </div>
   <div class="form-row">
     <label for="node-input-publicUrl"><i class="fa fa-link"></i> <span data-i18n="web-push-subscribe.label.publicUrl"></span></label>

@@ -20,6 +20,7 @@
     },
     "hint": {
       "path": "Path of the page below the address of Node-RED.",
+      "pathInUse": "The node \"__node__\" uses the same path. Only one of the two can be reached there, so choose another path.",
       "publicUrl": "Address under which devices reach Node-RED over HTTPS. It is only used for the link and the QR code below.",
       "publicUrlEditor": "Empty: the address of this editor.",
       "publicUrlNeeded": "This editor was loaded without HTTPS, so its own address is of no use to devices. Without an address in this field there is no link and no QR code.",
