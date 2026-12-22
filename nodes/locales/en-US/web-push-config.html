@@ -24,6 +24,12 @@
       devices are refused; devices that are already subscribed keep working. Blocked devices
       count as well. Set it close to the number of devices you expect: if strangers ever reach
       the subscription page, this is what stops them from filling the list.</dd>
+    <dt class="optional">History <span class="property-type">number</span></dt>
+    <dd>How many messages are kept for each device, from 0 to 100. Default 20. The subscription
+      page shows them to the device, newest first, also those that have disappeared from its
+      screen or never got there. A message is kept once its push service has accepted it, test
+      notifications included. With <code>0</code> the page has no list, and the messages kept so
+      far are deleted with the deploy.</dd>
     <dt class="optional">Click URL <span class="property-type">string</span></dt>
     <dd>Where a tap on a notification leads when neither <code>msg.payload.url</code> nor the
       <i>web push send</i> node names a target, for example to a dashboard: an address
@@ -90,10 +96,15 @@
     node: <code>&lt;config-id&gt;.json</code>. The file holds the address and the keys of every
     device. Together with the private key that is all it takes to send notifications to them, so
     keep the file as safe as the credentials file, and include it in backups.</p>
-  <p>The file is not part of the flow. An exported or copied flow carries no devices, a config node
-    with another id starts with an empty list, and deleting the config node leaves the file where
-    it is.</p>
-  <p>If the file cannot be read as a subscription store, it is renamed to
+  <p><b>The file with the messages.</b> Next to it, <code>&lt;config-id&gt;.messages.json</code>
+    holds title, text, click URL and time of the messages that <b>History</b> keeps. They are not
+    encrypted there. New messages are written at most every 30 seconds and when the config node
+    closes, so that frequent sending does not wear out an SD card. A device that is removed or
+    unsubscribes takes its messages along, and so does one that renews its subscription.</p>
+  <p>The files are not part of the flow. An exported or copied flow carries no devices, a config node
+    with another id starts with an empty list, and deleting the config node leaves the files where
+    they are.</p>
+  <p>If the file with the subscriptions cannot be read as a subscription store, it is renamed to
     <code>&lt;config-id&gt;.json.broken-&lt;time&gt;</code>, a warning is logged and the store starts
     empty. The devices then have to subscribe again.</p>
   <p><b>Permissions.</b> With <code>adminAuth</code> the list needs the permission

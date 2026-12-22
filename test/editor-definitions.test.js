@@ -7,6 +7,7 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const { normalizeMountPath } = require("../lib/http-routes");
+const { DEFAULT_HISTORY_SIZE, parseHistorySize } = require("../lib/message-history");
 const { parseClickTarget } = require("../lib/notification");
 const { parsePushServices } = require("../lib/subscriptions");
 
@@ -120,9 +121,21 @@ test("the list of push services is judged the same way by the dialog and by the 
   }
 });
 
+test("the length of the history is judged the same way by the dialog and by the runtime", () => {
+  const { definition } = loadDefinition("web-push-config");
+  assert.equal(definition.defaults.historySize.value, DEFAULT_HISTORY_SIZE);
+  for (const [value, valid] of [
+    [0, true], ["0", true], ["20", true], [100, true], [" 15 ", true], ["", true],
+    ["101", false], ["-1", false], ["2.5", false], ["1e1", false], ["all", false], ["1000", false],
+  ]) {
+    assert.equal(parseHistorySize(value) !== null, valid, `runtime: ${value}`);
+    assert.equal(ask(definition, "historySize", value), valid || "text of web-push-config.invalid.historySize", `dialog: ${value}`);
+  }
+});
+
 test("a node saved before a field existed is not marked as wrong", () => {
   const config = loadDefinition("web-push-config").definition;
-  for (const field of ["clickUrl", "pushServices"]) {
+  for (const field of ["clickUrl", "pushServices", "historySize"]) {
     assert.equal(ask(config, field, undefined), true, field);
   }
   assert.equal(ask(loadDefinition("web-push-send").definition, "url", undefined), true);

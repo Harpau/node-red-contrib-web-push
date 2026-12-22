@@ -7,6 +7,7 @@ const path = require("node:path");
 const test = require("node:test");
 
 const { DeliveryOrder } = require("../lib/delivery");
+const { MessageHistory } = require("../lib/message-history");
 const { SubscriptionStore } = require("../lib/subscription-store");
 const registerSendNode = require("../nodes/web-push-send");
 const { createFakeRed } = require("./helpers/fake-red");
@@ -55,6 +56,11 @@ function createConfigNode({ store = createMemoryStore(), problems = [], clickUrl
     store,
     clickUrl,
     deliveryOrder: new DeliveryOrder(),
+    messageHistory: new MessageHistory({ size: 0 }),
+    kept: [],
+    async keepMessage(message, endpoint) {
+      this.kept.push({ message, endpoint });
+    },
     getVapidDetails: () => ({ subject: "mailto:admin@example.invalid", ...keys }),
     subscriptionOptions: () => ({ pushServices: [] }),
   };
@@ -1123,4 +1129,50 @@ test("a node that closes does not keep a message waiting", async (t) => {
   assert.deepEqual(warnings.filter((warning) => warning.startsWith("MaxListeners")), []);
   // The status belongs to the node that took over.
   assert.deepEqual(node.statusCalls.at(-1), { fill: "blue", shape: "ring", text: "retrying 1" });
+});
+
+test("a message is kept for each device as soon as a push service accepted it", async () => {
+  const { store, devices } = await createDeviceStore(["Phone", "Tablet", "Old", "Broken"]);
+  const [phone, tablet, old, broken] = devices;
+  const configNode = createConfigNode({ store });
+  const attempts = [];
+  const node = createSendNode({
+    configNode,
+    config: { url: "https://nodered.example/ui" },
+    sendPush: async ({ endpoint }) => {
+      attempts.push(endpoint);
+      if (endpoint === old.endpoint) {
+        throw refuse(410);
+      }
+      if (endpoint === broken.endpoint) {
+        throw refuse(403);
+      }
+      if (endpoint === tablet.endpoint && attempts.filter((attempt) => attempt === endpoint).length === 1) {
+        // The phone has it already, while the tablet waits for its second attempt.
+        throw refuse(503);
+      }
+      if (endpoint === tablet.endpoint) {
+        assert.deepEqual(configNode.kept.map((entry) => entry.endpoint), [phone.endpoint]);
+      }
+      return { statusCode: 201 };
+    },
+  });
+  await input(node, { payload: { title: "Alarm", body: "Cellar" } });
+  assert.deepEqual(configNode.kept.map(({ endpoint }) => endpoint), [phone.endpoint, tablet.endpoint]);
+  // One message for both, with what a person reads and where a tap leads.
+  const [{ message }, { message: second }] = configNode.kept;
+  assert.equal(second, message);
+  assert.deepEqual(
+    { at: message.at, title: message.title, body: message.body, url: message.url },
+    { at: now().toISOString(), title: "Alarm", body: "Cellar", url: "https://nodered.example/ui" },
+  );
+});
+
+test("a message for msg.subscription is offered to the history by its address", async () => {
+  const configNode = createConfigNode();
+  const node = createSendNode({ configNode, config: { target: "msg" }, sendPush: accept });
+  const { endpoint, keys } = createSubscription();
+  await input(node, { payload: "Hello", subscription: { endpoint: endpoint.replace("https://fcm.googleapis.com", "HTTPS://FCM.googleapis.com:443"), keys } });
+  // The way the store writes it, so that a device of the store is found.
+  assert.deepEqual(configNode.kept.map((entry) => entry.endpoint), [endpoint]);
 });

@@ -150,13 +150,13 @@ test("the page follows the colour scheme of the device", () => {
   const colours = (rule) => Object.fromEntries([...rule.matchAll(/(--[a-z-]+): (#[0-9a-f]{3,6});/g)].map(([, name, value]) => [name, value]));
   const schemes = { light: colours(light), dark: colours(dark) };
   assert.deepEqual(Object.keys(schemes.dark), Object.keys(schemes.light));
-  assert.equal(Object.keys(schemes.light).length, 8);
+  assert.equal(Object.keys(schemes.light).length, 11);
   // Every colour the rules below use is one of these, each of them is used,
   // and no rule names a colour of its own, which would stay in both schemes.
   const rules = style.replace(/:root \{[^}]*\}/g, "");
   const used = new Set([...rules.matchAll(/var\((--[a-z-]+)\)/g)].map(([, name]) => name));
   assert.deepEqual([...used].sort(), Object.keys(schemes.light).sort());
-  assert.doesNotMatch(rules, /#[0-9a-f]{3,8}\b|\brgba?\(|\bhsla?\(|\b(white|black)\b/i);
+  assert.doesNotMatch(rules, /#[0-9a-f]{3,8}\b|\brgba?\(|\bhsla?\(|\b(white|black)\b(?!-)/i);
   assert.match(rules, /\n {2}body \{[^}]*background: var\(--page\); color: var\(--text\);/);
 
   // Relative luminance and contrast as WCAG 2 defines them.
@@ -178,6 +178,10 @@ test("the page follows the colour scheme of the device", () => {
     assert.ok(contrast(c["--quiet"], c["--page"]) >= 4.5, `${scheme}: text of the second button`);
     assert.ok(contrast(c["--text"], c["--field"]) >= 7, `${scheme}: text in a field`);
     assert.ok(contrast(c["--muted"], c["--field"]) >= 4.5, `${scheme}: example in a field`);
+    assert.ok(contrast(c["--text"], c["--card"]) >= 7, `${scheme}: text of a message`);
+    assert.ok(contrast(c["--muted"], c["--card"]) >= 4.5, `${scheme}: time of a message`);
+    assert.ok(contrast(c["--quiet"], c["--card"]) >= 3, `${scheme}: mark of a new message`);
+    assert.ok(contrast(c["--on"], c["--page"]) >= 3, `${scheme}: dot before the status`);
     assert.ok(contrast(c["--accent"], c["--page"]) >= 3, `${scheme}: button against the page`);
     assert.ok(contrast(c["--field-border"], c["--page"]) >= 3, `${scheme}: outline of a field`);
   }
@@ -980,4 +984,232 @@ test("a browser that lost its subscription shows the device as not subscribed", 
   await app.element("test").click();
   assert.equal(app.state.requests.length, 1);
   assert.deepEqual(app.view(), { status: texts.disabled, hint: "", enable: true, disable: false, test: false, name: true, saveName: false, code: false });
+});
+
+const SEEN_KEY = "web-push-seen:/push/";
+// Noon of a day before today.
+const noon = (daysAgo) => {
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo, 12).getTime();
+};
+const message = (id, extra = {}) => ({ id, at: new Date(noon(1)).toISOString(), title: `Title ${id}`, ...extra });
+
+/** A page with a list. `server.messages` is what the server has for the device; `server.answer` replaces its answer. */
+async function openList({ messages = [], answer, name = NAME, ...options } = {}) {
+  const server = { messages, answer };
+  const subscription = options.subscription ?? createBrowserSubscription();
+  const app = await openPage({
+    page: page({ history: true, ...options.texts }),
+    permission: "granted",
+    ...options,
+    subscription,
+    respond: (path, body) => {
+      if (path === "messages") {
+        return server.answer ? server.answer(body) : [200, { ok: true, messages: server.messages }];
+      }
+      return options.respond ? options.respond(path, body) : [200, { ok: true, name }];
+    },
+  });
+  // The answer to the list arrives after the one to the visit.
+  await app.settle();
+  return { app, server, subscription };
+}
+
+const paths = (app) => app.state.requests.map(({ path }) => path);
+
+test("a subscribed device sees its last messages, with its settings folded away", async () => {
+  const today = new Date();
+  const { app, subscription } = await openList({
+    messages: [
+      message("c", { at: today.toISOString(), title: "Alarm", body: "Cellar\nWater", url: "/dashboard" }),
+      message("b", { title: "<b>Door</b>", url: "https://status.example/?a=1" }),
+      message("a", { at: new Date(noon(400)).toISOString() }),
+    ],
+  });
+  assert.deepEqual(app.state.requests[1], {
+    path: "messages",
+    body: { endpoint: subscription.endpoint, auth: subscription.toJSON().keys.auth },
+    headers: { "Content-Type": "application/json" },
+  });
+  const time = (date) => date.toLocaleTimeString("de", { hour: "2-digit", minute: "2-digit" });
+  const longAgo = new Date(noon(400)).toLocaleDateString("de", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  // Nothing is new on the first visit: there was no list before.
+  assert.deepEqual(app.messages(), [
+    ["Heute", [{ title: "Alarm", body: "Cellar\nWater", time: time(today), href: "https://nodered.example/dashboard", isNew: false }]],
+    ["Gestern", [{ title: "<b>Door</b>", body: undefined, time: "12:00", href: "https://status.example/?a=1", isNew: false }]],
+    [longAgo, [{ title: "Title a", body: undefined, time: "12:00", href: undefined, isNew: false }]],
+  ]);
+  assert.deepEqual(app.frame(), { note: "", intro: false, settingsTitle: true, settingsOpen: false });
+  assert.equal(app.element("status").className, "on");
+  assert.equal(app.view().status, texts.enabled);
+});
+
+test("an address that leads nowhere is no link", async () => {
+  const urls = ["", undefined, "javascript:alert(1)", "data:text/html,x", "mailto:admin@example.invalid", "https://", "/push/", "https://nodered.example/push/", 5];
+  const { app } = await openList({ messages: urls.map((url, index) => message(`m${index}`, { url })) });
+  const [[, shown]] = app.messages();
+  assert.deepEqual(shown.map(({ href }) => href), [undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, "https://nodered.example/push/5"]);
+});
+
+test("a device without messages is told so", async () => {
+  const { app } = await openList();
+  assert.deepEqual(app.messages(), []);
+  assert.equal(app.frame().note, texts.noMessages);
+});
+
+test("what came since the last visit is marked as new until the page is opened again", async () => {
+  const storage = createStorage();
+  const [a, b, c, d] = ["a", "b", "c", "d"].map((id) => message(id));
+  await openList({ storage, messages: [a] });
+  assert.equal(storage.getItem(SEEN_KEY), ",a");
+
+  const { app, server } = await openList({ storage, messages: [b, a] });
+  const titles = () => app.messages().map(([heading, group]) => [heading, group.map(({ title, isNew }) => [title, isNew])]);
+  assert.deepEqual(titles(), [[texts.newMessages, [["Title b", true]]], ["Gestern", [["Title a", false]]]]);
+  // Below that heading the day is not known otherwise.
+  assert.equal(app.messages()[0][1][0].time, "Gestern, 12:00");
+
+  // What arrives while a person looks joins the new ones, and nothing loses its mark.
+  server.messages = [c, b, a];
+  await app.tick();
+  assert.deepEqual(titles(), [[texts.newMessages, [["Title c", true], ["Title b", true]]], ["Gestern", [["Title a", false]]]]);
+
+  // In the background the page asks for nothing.
+  const requests = app.state.requests.length;
+  await app.leave();
+  server.messages = [d, c, b, a];
+  await app.tick();
+  assert.equal(app.state.requests.length, requests);
+  await app.comeBack();
+  assert.deepEqual(titles(), [[texts.newMessages, [["Title d", true]]], ["Gestern", [["Title c", false], ["Title b", false], ["Title a", false]]]]);
+
+  // An empty list was a list: the first message after it is new.
+  const fresh = createStorage();
+  await openList({ storage: fresh });
+  const { app: later } = await openList({ storage: fresh, messages: [a] });
+  assert.equal(later.messages()[0][0], texts.newMessages);
+  // A browser without storage knows for as long as the page is open.
+  const { app: forgetful, server: other } = await openList({ storage: null, messages: [a] });
+  assert.equal(forgetful.messages()[0][0], "Gestern");
+  other.messages = [b, a];
+  await forgetful.tick();
+  assert.equal(forgetful.messages()[0][0], texts.newMessages);
+});
+
+test("the page asks for new messages every 15 seconds and leaves a list that is the same alone", async () => {
+  const { app, server } = await openList({ messages: [message("a")] });
+  assert.deepEqual(app.timers.map(({ ms }) => ms), [15_000]);
+  const drawn = app.element("message-list").children;
+  await app.tick();
+  assert.deepEqual(paths(app), ["subscribe", "messages", "messages"]);
+  assert.equal(app.element("message-list").children, drawn);
+
+  // Without a network the list stays, and the page says what is wrong with it.
+  server.answer = () => { throw new TypeError("Failed to fetch"); };
+  await app.tick();
+  assert.equal(app.frame().note, texts.messagesFailed);
+  assert.equal(app.messages().length, 1);
+  assert.equal(app.view().hint, "");
+  server.answer = undefined;
+  await app.tick();
+  assert.equal(app.frame().note, "");
+
+  // A login page in place of the server is no list either.
+  server.answer = () => [200, {}];
+  await app.tick();
+  assert.equal(app.frame().note, texts.messagesFailed);
+  assert.equal(app.messages().length, 1);
+});
+
+test("an answer that a later one has overtaken is not shown", async () => {
+  for (const late of [[200, { ok: true, messages: [message("a")] }], [500, { error: "messages could not be read" }]]) {
+    const { app, server } = await openList({ messages: [message("a")] });
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    server.answer = () => held;
+    await app.tick();
+    server.answer = undefined;
+    server.messages = [message("b"), message("a")];
+    await app.tick();
+    assert.equal(app.messages()[0][0], texts.newMessages);
+    release(late);
+    await app.settle();
+    assert.equal(app.frame().note, "");
+    assert.equal(app.messages().length, 2);
+  }
+});
+
+test("the settings stay open where there is something to do", async () => {
+  const whole = { note: "", intro: true, settingsTitle: false, settingsOpen: true };
+  // A page without a list, a device that is not subscribed, and one that was refused.
+  const plain = await openPage({ page: page(), subscription: createBrowserSubscription(), permission: "granted", respond: refresh });
+  assert.deepEqual(plain.frame(), whole);
+  assert.equal(plain.messages(), null);
+  assert.deepEqual(paths(plain), ["subscribe"]);
+  const fresh = await openPage({ page: page({ history: true }), respond: accept });
+  assert.deepEqual(fresh.frame(), whole);
+  assert.equal(fresh.element("status").className, "");
+  await fresh.tick();
+  await fresh.leave();
+  await fresh.comeBack();
+  assert.equal(fresh.state.requests.length, 0);
+
+  // A device without a name is asked for one. It has its list already.
+  const { app: unnamed } = await openList({ name: "", messages: [message("a")] });
+  assert.equal(unnamed.frame().settingsOpen, true);
+  assert.equal(unnamed.messages().length, 1);
+
+  // Whoever has just subscribed finds the list, and the settings are still where they were.
+  const { app } = await openList({ messages: [] });
+  await app.element("disable").click();
+  assert.deepEqual(app.frame(), { ...whole, note: texts.noMessages });
+  assert.equal(app.messages(), null);
+  await app.element("enable").click();
+  await app.settle();
+  assert.deepEqual(app.messages(), []);
+  assert.deepEqual(app.frame(), { note: texts.noMessages, intro: false, settingsTitle: true, settingsOpen: true });
+  assert.equal(paths(app).at(-1), "messages");
+});
+
+test("a test from the page shows up in the list", async () => {
+  const { app, server } = await openList({ messages: [] });
+  server.messages = [message("a", { title: "Haus" })];
+  await app.element("test").click();
+  await app.settle();
+  assert.deepEqual(paths(app), ["subscribe", "messages", "test", "messages"]);
+  assert.equal(app.messages()[0][1][0].title, "Haus");
+  assert.equal(app.view().hint, texts.testSent);
+});
+
+test("a device that was blocked or removed in the meantime learns of it from the list", async () => {
+  const { app, server } = await openList({ messages: [message("a")] });
+  server.answer = blocked;
+  await app.tick();
+  assert.deepEqual(app.view(), { status: texts.blocked, hint: "", ...NOTHING_OFFERED });
+  assert.equal(app.messages(), null);
+
+  // Removed: the next time the page is opened, it registers the device again like any visit.
+  const { app: removed, server: other } = await openList({ messages: [message("a")] });
+  const answers = [[404, { error: "device is not registered", reason: "not-registered" }]];
+  other.answer = () => answers.shift() || [200, { ok: true, messages: [] }];
+  await removed.comeBack();
+  await removed.settle();
+  assert.deepEqual(paths(removed), ["subscribe", "messages", "messages", "subscribe", "messages"]);
+  assert.deepEqual(removed.messages(), []);
+
+  // The timer alone does not: whoever removed the device wants it gone.
+  answers.push([404, { error: "device is not registered", reason: "not-registered" }]);
+  await removed.tick();
+  assert.equal(paths(removed).at(-1), "messages");
+  assert.equal(removed.frame().note, texts.messagesFailed);
+});
+
+test("days and times are written the way the device does, in the language of the page", async () => {
+  const at = new Date(noon(3)).toISOString();
+  for (const [language, languages, locale] of [["en", ["en-GB", "de"], "en-GB"], ["en", ["de-AT", "en-US"], "en-US"], ["de", ["fr"], "de"], ["de", undefined, "de"]]) {
+    const { app } = await openList({ messages: [message("a", { at })], texts: { language }, navigator: { languages } });
+    const [[heading, [{ time }]]] = app.messages();
+    assert.equal(time, new Date(at).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }));
+    assert.ok(heading.startsWith(new Date(at).toLocaleDateString(locale, { weekday: "long" })), heading);
+  }
 });

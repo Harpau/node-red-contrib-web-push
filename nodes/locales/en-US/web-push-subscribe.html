@@ -5,7 +5,8 @@
     subscribe, and then receives every notification that is sent to all devices. If Node-RED is
     reachable from the internet, set a registration code, or protect the path with
     <code>httpNodeAuth</code>, <code>httpNodeMiddleware</code> or a reverse proxy. The page only
-    has to be reachable while a device subscribes; delivery itself does not need it.</p>
+    has to be reachable while a device subscribes or looks at its messages; delivery itself does
+    not need it.</p>
 
   <h3>Properties</h3>
   <dl class="message-properties">
@@ -84,6 +85,11 @@
     Node-RED serves no HTTP nodes, and not this page either.</p>
   <p><b>iPhone and iPad</b> (iOS 16.4 or later): open the page in Safari, add it with
     <i>Share → Add to Home Screen</i> and enable notifications from the home screen app.</p>
+  <p><b>The messages.</b> A subscribed device sees its last messages when it opens the page, and
+    what it can set is folded away below them. Messages that came since it last looked stand at
+    the top and are marked. A tap on a message opens its click URL. While the page is open, it
+    asks for new messages every 15 seconds. <b>History</b> in the config node says how many
+    messages there are, and switches the list off.</p>
   <p><b>The page.</b> It says what it is for and follows the light or dark colour scheme of the
     device. A new device has to enter a name; many Android browsers tell the model of the device,
     and the page offers it as the name. A subscribed device sees the name under which it is listed

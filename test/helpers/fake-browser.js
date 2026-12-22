@@ -9,7 +9,7 @@ const { createSubscription } = require("./fixtures");
 // with stand-ins for the few browser objects it uses. This is no browser:
 // it checks what the script shows and sends, not how the page looks.
 
-function createElement(hidden, gesture) {
+function createElement(hidden = false, gesture = {}) {
   const listeners = new Map();
   // What a handler started without waiting for it, such as a click from the keyboard.
   const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -20,6 +20,13 @@ function createElement(hidden, gesture) {
     value: "",
     placeholder: "",
     focused: false,
+    children: [],
+    append(...children) {
+      this.children.push(...children);
+    },
+    replaceChildren(...children) {
+      this.children = children;
+    },
     addEventListener(type, listener) {
       listeners.set(type, listener);
     },
@@ -101,6 +108,8 @@ function jsonResponse(status, body) {
  * earlier visit left behind; `null` stands for a browser without storage.
  * With `subscribeNeedsTap` the browser only subscribes during a click.
  * `navigator` is what the browser says about itself and its device.
+ * No time passes on its own: `tick()` is one turn of the timer of the page,
+ * and `comeBack()` opens the page again after it was in the background.
  */
 async function openPage({
   page,
@@ -114,6 +123,16 @@ async function openPage({
 }) {
   const gesture = { active: false };
   const elements = parseElements(renderIndexHtml(page), gesture);
+  const timers = [];
+  const documentListeners = new Map();
+  const document = {
+    documentElement: { lang: page.language },
+    visibilityState: "visible",
+    getElementById: (id) => elements.get(id) || null,
+    createElement: (tag) => Object.assign(createElement(), { tag }),
+    addEventListener: (type, listener) => documentListeners.set(type, listener),
+  };
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
   const state = { subscription: null, requests: [], permissionRequests: 0, subscribeCalls: 0, unsubscribed: [] };
   const hold = (browserSubscription) => {
     browserSubscription.unsubscribe = async () => {
@@ -152,7 +171,9 @@ async function openPage({
 
   const sandbox = {
     atob,
-    document: { getElementById: (id) => elements.get(id) || null },
+    URL,
+    document,
+    setInterval: (callback, ms) => timers.push({ callback, ms }),
     location: { href: "https://nodered.example/push/", pathname: "/push/" },
     navigator: {
       userAgent: "test",
@@ -182,13 +203,47 @@ async function openPage({
 
   vm.runInNewContext(APP_JS, sandbox);
   // The script starts on its own; every stand-in settles within one turn.
-  await new Promise((resolve) => setImmediate(resolve));
+  await settle();
 
   const element = (id) => elements.get(id);
+  const changeVisibility = (visibilityState) => {
+    document.visibilityState = visibilityState;
+    documentListeners.get("visibilitychange")();
+    return settle();
+  };
   return {
     state,
     storage,
     element,
+    timers,
+    /** Waits for what the page does without a click, such as loading its messages. */
+    settle,
+    tick() {
+      timers.forEach(({ callback }) => callback());
+      return settle();
+    },
+    leave: () => changeVisibility("hidden"),
+    comeBack: () => changeVisibility("visible"),
+    /** The list of messages as it is drawn: `[heading, messages]` for each group, or null while it is hidden. */
+    messages() {
+      if (element("messages").hidden) {
+        return null;
+      }
+      const [headings, lists] = ["h2", "ul"].map((tag) => element("message-list").children.filter((child) => child.tag === tag));
+      return headings.map((heading, index) => [heading.textContent, lists[index].children.map((item) => {
+        const [box] = item.children;
+        const [head, body] = box.children;
+        const [title, time] = head.children;
+        return { title: title.textContent, body: body?.textContent, time: time.textContent, href: box.href, isNew: box.className === "message new" };
+      })]);
+    },
+    /** What surrounds the list: its note, the sentence about the page, and the settings with their heading. */
+    frame: () => ({
+      note: element("messages-note").textContent,
+      intro: !element("intro").hidden,
+      settingsTitle: !element("settings-title").hidden,
+      settingsOpen: element("settings").open !== false,
+    }),
     /** What a person sees: texts and which controls are shown. */
     view: () => ({
       status: element("status").textContent,

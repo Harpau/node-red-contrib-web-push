@@ -361,10 +361,16 @@ for (const { catalog, locale } of LANGUAGES) {
       assert.equal(await marked(), 0);
       await page.fill("#node-config-input-clickUrl", "dashboard");
       await page.fill("#node-config-input-pushServices", "push.example.com, http://push.example.org");
-      await page.press("#node-config-input-pushServices", "Tab");
-      await eventually(marked, 2);
+      // The helper starts with a node of an older version: the dialog offers the default.
+      assert.equal(await page.inputValue("#node-config-input-historySize"), "20");
+      await page.fill("#node-config-input-historySize", "101");
+      await page.press("#node-config-input-historySize", "Tab");
+      await eventually(marked, 3);
       await closeDialog(page, "ok");
-      assert.deepEqual(await errorsOf("cfg1"), [text("web-push-config.invalid.clickUrl"), text("web-push-config.invalid.pushServices")]);
+      assert.deepEqual(
+        await errorsOf("cfg1"),
+        [text("web-push-config.invalid.historySize"), text("web-push-config.invalid.clickUrl"), text("web-push-config.invalid.pushServices")],
+      );
 
       await openDialog(page, "send");
       await page.locator(".form-row", { has: page.locator("#node-input-url") }).locator(".red-ui-typedInput-input").fill("dashboard");
@@ -377,6 +383,7 @@ for (const { catalog, locale } of LANGUAGES) {
       await openDialog(page, "cfg1");
       await page.fill("#node-config-input-clickUrl", "/dashboard");
       await page.fill("#node-config-input-pushServices", `${pushService.host}, push.example.com`);
+      await page.fill("#node-config-input-historySize", "0");
       const before = await page.inputValue("#node-config-input-publicKey");
       const question = page.locator(".red-ui-notification", { hasText: text("web-push-config.keys.replaceQuestion") });
       await page.click("#web-push-config-generate");
@@ -407,14 +414,17 @@ for (const { catalog, locale } of LANGUAGES) {
 
       const nodes = (await instance.request({ path: "/flows" })).json();
       const settings = (id, ...names) => names.map((name) => nodes.find((node) => node.id === id)[name]);
-      assert.deepEqual(settings("cfg1", "publicKey", "clickUrl", "pushServices"), [publicKey, "/dashboard", `${pushService.host}, push.example.com`]);
+      assert.deepEqual(
+        settings("cfg1", "publicKey", "historySize", "clickUrl", "pushServices"),
+        [publicKey, "0", "/dashboard", `${pushService.host}, push.example.com`],
+      );
       assert.deepEqual(settings("send", "title", "titleType", "url", "urlType"), ["heading", "msg", "/dashboard/laundry", "str"]);
       // The page has the new key, so the private key arrived with it: a pair that does not match is refused.
       await eventually(async () => {
         const html = (await instance.request({ path: "/push/" })).text;
         const config = JSON.parse(/<script id="web-push-config" type="application\/json">(.*?)<\/script>/s.exec(html)?.[1] ?? "{}");
-        return { publicKey: config.publicKey, codeRequired: config.codeRequired };
-      }, { publicKey, codeRequired: true });
+        return { publicKey: config.publicKey, codeRequired: config.codeRequired, history: config.history };
+      }, { publicKey, codeRequired: true, history: false });
       const subscribe = (host, body) => instance.request({
         method: "POST",
         path: "/push/subscribe",

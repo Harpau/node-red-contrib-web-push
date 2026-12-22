@@ -305,7 +305,7 @@ test("code terms and property names of the help fit the default width of the sid
 test("the help names the fields of a dialog by their labels", () => {
   // The labels of the fields that the help explains under "Properties".
   const PROPERTIES = {
-    "web-push-config": ["label.subject", "label.publicKey", "label.privateKey", "label.maxSubscriptions", "label.clickUrl", "label.pushServices"],
+    "web-push-config": ["label.subject", "label.publicKey", "label.privateKey", "label.maxSubscriptions", "label.historySize", "label.clickUrl", "label.pushServices"],
     "web-push-subscribe": ["label.path", "label.publicUrl", "label.title", "label.language", "label.code", "label.maxNewPerHour"],
     "web-push-send": ["label.target", "label.devices", "label.title", "label.url", "label.icon", "label.tag", "label.ttl", "label.urgency", "label.topic"],
     "web-push-devices": ["label.action"],

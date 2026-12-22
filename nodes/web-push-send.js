@@ -215,6 +215,7 @@ module.exports = function registerWebPushSendNode(RED, dependencies = {}) {
       }
 
       setStatus(STATUS.sending);
+      const message = node.pushConfig.messageHistory.begin(notification, now());
       const outcomes = await deliverToAll({
         targets,
         notification,
@@ -225,6 +226,9 @@ module.exports = function registerWebPushSendNode(RED, dependencies = {}) {
         // A stored device may have been removed or blocked since the message came.
         isWanted: async (raw) => !fromStore
           || store.get(raw.endpoint).then((entry) => entry !== undefined && entry.blocked !== true, () => false),
+        // At once and not at the end, so that a device finds the message on its
+        // page while others are still waiting for another attempt.
+        onAccepted: (raw, endpoint) => node.pushConfig.keepMessage(message, fromStore ? raw.endpoint : endpoint),
         onRetry: (number) => setStatus({ fill: "blue", shape: "ring", text: `retrying ${number}` }),
         signal: closing.signal,
         ...dependencies.timing,

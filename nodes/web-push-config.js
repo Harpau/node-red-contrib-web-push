@@ -6,6 +6,7 @@ const path = require("node:path");
 const { DeliveryOrder, buildTestNotification, deliver, requestOptions } = require("../lib/delivery");
 const { describeDevice, describeDevices } = require("../lib/devices");
 const { isCrossSiteRequest, isJsonRequest, readJsonBody } = require("../lib/http-routes");
+const { DEFAULT_HISTORY_SIZE, MessageHistory, historyPath, parseHistorySize } = require("../lib/message-history");
 const { parseClickTarget } = require("../lib/notification");
 const { generateVapidKeys, sendPush } = require("../lib/push-client");
 const {
@@ -112,11 +113,42 @@ module.exports = function registerWebPushConfigNode(RED, dependencies = {}) {
       this.warn("push services: only the ones named in the config node are allowed now, next to those of the known browsers");
     }
 
+    const storePath = defaultStorePath(resolveUserDir(RED), this.id);
     this.store = dependencies.store || new SubscriptionStore({
-      filePath: defaultStorePath(resolveUserDir(RED), this.id),
+      filePath: storePath,
       maxSubscriptions: this.maxSubscriptions,
       warn: (message) => this.warn(message),
     });
+
+    // The last messages of each device, for the list on the subscription page.
+    this.messageHistory = new MessageHistory({
+      filePath: historyPath(storePath),
+      size: parseHistorySize(config.historySize) ?? DEFAULT_HISTORY_SIZE,
+      warn: (message) => this.warn(message),
+    });
+    if (this.messageHistory.size === 0) {
+      // Whoever switches the history off does not want to find it on the disk.
+      this.messageHistory.erase();
+    } else {
+      // A device that is gone takes its messages along.
+      this.store.onChange(async () => this.messageHistory.keepOnly(await this.store.list()));
+    }
+
+    /**
+     * Keeps a message of messageHistory.begin() for the device with this
+     * endpoint, once a push service has accepted it. Only devices of the
+     * store have a page that could show it. Never rejects: a message counts
+     * as sent, whether it is kept or not.
+     */
+    this.keepMessage = async (message, endpoint) => {
+      if (this.messageHistory.size === 0) {
+        return;
+      }
+      const entry = await this.store.get(endpoint).catch(() => undefined);
+      if (entry) {
+        await this.messageHistory.add(message, entry);
+      }
+    };
 
     this.subscriptionOptions = () => ({ pushServices: this.pushServices });
 
@@ -139,7 +171,9 @@ module.exports = function registerWebPushConfigNode(RED, dependencies = {}) {
         throw httpError(409, "device is blocked");
       }
 
-      const { notification, sendOptions } = buildTestNotification(now(), { ...content, url: this.clickUrl });
+      const date = now();
+      const { notification, sendOptions } = buildTestNotification(date, { ...content, url: this.clickUrl });
+      const message = this.messageHistory.begin(notification, date);
       const outcome = await deliver({
         subscription: entry,
         notification,
@@ -154,6 +188,9 @@ module.exports = function registerWebPushConfigNode(RED, dependencies = {}) {
         this.error(`test notification failed before sending: ${localCause}`);
       }
 
+      if (outcome.result.ok) {
+        await this.keepMessage(message, entry.endpoint);
+      }
       let removed = false;
       if (outcome.expired) {
         removed = (await this.store.remove([entry.endpoint])) > 0;
@@ -174,9 +211,9 @@ module.exports = function registerWebPushConfigNode(RED, dependencies = {}) {
     configNodes.add(this);
     this.on("close", (done) => {
       configNodes.delete(this);
-      // Delivery times wait for a write of their own. The node that takes
-      // over reads the file, so they have to be in it by then.
-      Promise.resolve(this.store.close?.()).then(() => done(), () => done());
+      // Delivery times and messages wait for a write of their own. The node
+      // that takes over reads the files, so they have to be in them by then.
+      Promise.allSettled([this.store.close?.(), this.messageHistory.close()]).then(() => done());
     });
   }
 

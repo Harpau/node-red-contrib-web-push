@@ -183,6 +183,7 @@ module.exports = function registerWebPushSubscribeNode(RED, dependencies = {}) {
 
     const { publicKey } = node.pushConfig.getVapidDetails();
     const store = node.pushConfig.store;
+    const history = node.pushConfig.messageHistory;
     const base = node.mountPath;
     const guard = new RegistrationGuard({ code: registrationCode, maxNewPerHour: node.maxNewPerHour, now: clock });
     const tests = new KeyedRateWindow({ limit: TESTS_PER_DEVICE, windowMs: DEVICE_WINDOW_MS, now: clock });
@@ -248,7 +249,7 @@ module.exports = function registerWebPushSubscribeNode(RED, dependencies = {}) {
     // The page in every language it has; a request gets one of them.
     const pages = Object.fromEntries(Object.keys(TEXTS).map((language) => [
       language,
-      renderIndexHtml({ title: node.title, language, publicKey, codeRequired: guard.codeRequired }),
+      renderIndexHtml({ title: node.title, language, publicKey, codeRequired: guard.codeRequired, history: history.size > 0 }),
     ]));
     const languageOf = (req) => (node.language === "auto" ? pickLanguage(req.headers?.["accept-language"]) : node.language);
     const serviceWorker = renderServiceWorker({ publicKey });
@@ -479,6 +480,36 @@ module.exports = function registerWebPushSubscribeNode(RED, dependencies = {}) {
           }
         }
       },
+      // The page of a subscribed device shows the last messages it was sent.
+      async messages(req, res) {
+        if (refuseForeignPost(req, res)) {
+          return;
+        }
+        try {
+          const body = await readJsonBody(req);
+          const entry = await entryOf(body);
+          if (!entry) {
+            sendNotRegistered(res);
+            return;
+          }
+          if (entry.blocked === true) {
+            sendBlocked(res);
+            return;
+          }
+          // The endpoint is also known to the push service, which must not
+          // read the messages. So they are looked up by what the device
+          // brings, a secret that it shares with this side only.
+          res.set({ "Cache-Control": "no-store" });
+          res.json({ ok: true, messages: await history.list({ keys: { auth: body.auth } }) });
+        } catch (error) {
+          if (error.statusCode) {
+            sendJsonError(res, error.statusCode, error.message);
+          } else {
+            reportStoreError(error);
+            sendJsonError(res, 500, "messages could not be read");
+          }
+        }
+      },
       // The page of a subscribed device asks for a notification to itself,
       // to show that the way to this device works.
       async test(req, res) {
@@ -547,6 +578,7 @@ module.exports = function registerWebPushSubscribeNode(RED, dependencies = {}) {
       { method: "post", path: `${base}/subscribe`, handler: handlers.subscribe },
       { method: "post", path: `${base}/unsubscribe`, handler: handlers.unsubscribe },
       { method: "post", path: `${base}/rename`, handler: handlers.rename },
+      { method: "post", path: `${base}/messages`, handler: handlers.messages },
       { method: "post", path: `${base}/test`, handler: handlers.test },
     ];
     const ownHandlers = routes.map((route) => route.handler);

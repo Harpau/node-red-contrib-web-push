@@ -63,6 +63,13 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
         hint: document.getElementById("hint").textContent,
         offers: [...document.querySelectorAll("label, button")].filter((element) => element.checkVisibility()).map((element) => element.id),
       })),
+      /** Unfolds the settings, which a visit leaves folded away below the list of messages. */
+      openSettings: () => page.click("#settings-title"),
+      /** The list of messages: `[heading, titles]` for each group. */
+      messages: () => page.evaluate(() => [...document.querySelectorAll("#message-list h2")].map((heading) => [
+        heading.innerText,
+        [...heading.nextElementSibling.querySelectorAll(".message-title")].map((title) => title.innerText),
+      ])),
       /** The text of the notifications with this title that the service worker shows. */
       notifications: (title) => page.evaluate(async (wanted) => {
         const registration = await navigator.serviceWorker.ready;
@@ -104,6 +111,10 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
 
   await t.test("on the next visit it is still subscribed, and can change its name", async () => {
     await tablet.visit();
+    // The page is about the messages now; the settings are one tap away.
+    assert.deepEqual(await tablet.view(), { status: en.enabled, hint: "", offers: [] });
+    await eventually(() => tablet.page.innerText("#messages"), en.noMessages);
+    await tablet.openSettings();
     assert.deepEqual(await tablet.view(), { status: en.enabled, hint: "", offers: ["name-label", "test", "disable"] });
     assert.equal(await tablet.page.inputValue("#name"), "Hall tablet");
 
@@ -122,6 +133,8 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
 
     await deliverPushMessage(tablet.page, message);
     await eventually(() => tablet.notifications(APP_TITLE), [message.notification.body]);
+    // The list has it as well, also where the browser would show nothing.
+    await eventually(tablet.messages, [[en.newMessages, [APP_TITLE]]]);
   });
 
   await t.test("a notification of a flow opens the click URL of the config node, as an address on this server", async () => {
@@ -139,9 +152,56 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
     await eventually(() => tablet.notifications("Node-RED"), ["Sent by the test flow"]);
   });
 
+  await t.test("the page lists what was sent, marks what is new, and a tap on it opens the click URL", async () => {
+    await tablet.visit();
+    await eventually(tablet.messages, [[en.newMessages, ["Node-RED"]], [en.today, [APP_TITLE]]]);
+    assert.equal(await tablet.page.innerText(".message.new .message-body"), "Sent by the test flow");
+    await tablet.page.click(".message.new");
+    await tablet.page.waitForURL(`${origin}/dashboard`);
+
+    await tablet.visit();
+    await eventually(tablet.messages, [[en.today, ["Node-RED", APP_TITLE]]]);
+    // Another device sees nothing of it, and only its secret opens the list.
+    const { endpoint } = tablet.subscriptions[0];
+    const answer = await instance.request({
+      method: "POST",
+      path: "/push/messages",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ endpoint, auth: tablet.subscriptions[1].keys.auth }),
+    });
+    assert.deepEqual(answer.json(), { ok: true, messages: [] });
+  });
+
+  await t.test("an open page shows a message that arrives in the meantime", async () => {
+    // Fifteen seconds of the page pass at once.
+    const watcher = await newDevice({ locale: "en-US" });
+    await watcher.page.clock.install();
+    await watcher.visit();
+    await watcher.page.fill("#name", "Watcher");
+    await watcher.page.fill("#code", CODE);
+    await watcher.page.click("#enable");
+    await eventually(() => watcher.page.innerText("#messages"), en.noMessages);
+    const answer = await instance.request({
+      method: "POST",
+      path: "/test-flow/send",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ devices: ["Watcher"] }),
+    });
+    assert.equal(answer.json().sent, 1);
+    assert.deepEqual(await watcher.messages(), []);
+    await watcher.page.clock.runFor(15_000);
+    await eventually(watcher.messages, [[en.newMessages, ["Node-RED"]]]);
+    assert.deepEqual(watcher.problems, []);
+
+    await watcher.page.click("#disable");
+    await eventually(() => instance.stored().map(({ name }) => name), ["Kitchen tablet"]);
+    assert.equal(await watcher.page.isVisible("#messages"), false);
+  });
+
   await t.test("a device that unsubscribes while the server is away is removed on its next visit", async () => {
     const away = (route) => route.abort("connectionrefused");
     await tablet.page.route("**/push/unsubscribe", away);
+    await tablet.openSettings();
     await tablet.page.click("#disable");
     const fields = ["name-label", "code-label", "enable"];
     await eventually(tablet.view, { status: en.disabled, hint: en.notTold, offers: fields });

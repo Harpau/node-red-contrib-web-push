@@ -108,6 +108,7 @@ editor shows these instead:
 | Public key, Private key | Öffentlicher Schlüssel, Privater Schlüssel |
 | Generate VAPID keys | VAPID-Schlüssel erzeugen |
 | Max. subscriptions | Max. Geräte |
+| History | Verlauf |
 | Push services | Push-Dienste |
 | Devices | Geräte |
 | Rename, Send test, Block, Unblock, Remove | Umbenennen, Test senden, Sperren, Entsperren, Entfernen |
@@ -156,6 +157,10 @@ Shared configuration node:
 - **Max. subscriptions**: limit for the subscription store (default 20). Once
   it is reached, new devices are refused; devices that are already subscribed
   keep working. Blocked devices count as well.
+- **History**: how many messages are kept for each device, from 0 to 100
+  (default 20). The subscription page shows them to the device, see
+  [Message list](#message-list). With `0` the page has no list, and the
+  messages kept so far are deleted with the deploy.
 - **Click URL** (optional): where a tap on a notification leads when neither
   `msg.payload.url` nor the send node names a target. An address, or a path
   such as `/dashboard`. A path belongs to the host name under which the device
@@ -184,6 +189,12 @@ If that file cannot be read as a subscription store, for example because a
 full disk cut it off, it is renamed to `<config-node-id>.json.broken-<time>`
 and the store starts empty. A warning in the Node-RED log says so, and the
 devices have to subscribe again.
+
+The messages that **History** keeps lie next to it in
+`<config-node-id>.messages.json` (file mode `0600` as well): title, text,
+click URL and time, not encrypted. A message to several devices is stored
+once. The file is written at most every 30 seconds and when the config node
+closes. If it cannot be read or written, the log says so, and sending goes on.
 
 #### Device list
 
@@ -282,6 +293,7 @@ The routes below the path:
 | `GET <path>/icon-192.png`, `icon-512.png`, `icon-maskable-512.png` | App icons for home screens, named in the manifest |
 | `POST <path>/subscribe` | Stores a subscription |
 | `POST <path>/unsubscribe` | Removes a subscription |
+| `POST <path>/messages` | The last messages of the device that asks |
 | `POST <path>/rename` | Changes the name of the device that asks |
 | `POST <path>/test` | Sends a test notification to the device that asks |
 
@@ -312,6 +324,29 @@ can change it on the page. A device without a name, for example one that
 subscribed before version 0.9.0, keeps getting notifications, and the page
 asks it for a name.
 
+#### Message list
+
+A notification is easily gone from the screen before it was read. So the page
+shows a subscribed device its last messages as soon as it is opened, for
+example from the home screen, and what the device can set is folded away below
+them under **Settings**. Messages that came since the device last looked stand
+at the top and are marked. A tap on a message opens its click URL. While the
+page is open, it asks for new messages every 15 seconds.
+
+- The list holds what the push service of the device has accepted, test
+  notifications included, whether the device showed it or not. A message that
+  waited for a phone until its TTL was over is therefore in the list too.
+- Every message is in the list, also one that took the place of an older one
+  on the screen because of its `tag`.
+- The list comes from Node-RED, so Node-RED has to be reachable when the page
+  is opened. On the device only the ids of the messages it has seen are kept.
+- A device that is removed, unsubscribes or renews its subscription starts
+  with an empty list.
+- **History** in the config node sets how many messages there are; `0`
+  switches the list off.
+
+#### Leaving and testing
+
 Unsubscribing on the open page takes effect on the device at once, also when
 Node-RED cannot be reached at that moment, for example because a tunnel is
 switched off. The page then tells Node-RED when it is opened again. Until then
@@ -339,13 +374,16 @@ it is set, a new device has to enter it on the page before it can subscribe.
 10, `0` for no limit). Both are described in
 [Securing the subscription page](#securing-the-subscription-page).
 
-The four `POST` routes take a JSON body and answer with JSON. `rename` and
-`test` name the device by the `endpoint` of its subscription, which only the
-device itself and its push service know. `subscribe` and `rename` answer with
-`{ "ok": true, "name": "..." }`, the name under which the device is listed;
-`name` is left out for a device without one. It is the page that asks for a
-name: the routes also accept a device without one, so that a browser can renew
-its subscription on its own. Refusals carry an `error` text
+The five `POST` routes take a JSON body and answer with JSON. `messages`,
+`rename` and `test` name the device by the `endpoint` of its subscription,
+which only the device itself and its push service know. `messages` also needs
+the `auth` secret of the subscription, which the push service does not know,
+and answers with `{ "ok": true, "messages": [{ id, at, title, body, url }] }`,
+newest first. With another secret the list is empty. `subscribe` and `rename`
+answer with `{ "ok": true, "name": "..." }`, the name under which the device is
+listed; `name` is left out for a device without one. It is the page that asks
+for a name: the routes also accept a device without one, so that a browser can
+renew its subscription on its own. Refusals carry an `error` text
 and, where the page shows its own message, a `reason`:
 
 | Status | Meaning |
@@ -353,7 +391,7 @@ and, where the page shows its own message, a `reason`:
 | `201`, `200` | Subscription stored, or refreshed for a known device; name stored; test accepted by the push service |
 | `400` | Invalid subscription, invalid JSON, or no `endpoint`; a push service that is not allowed (`unknown-push-service`) |
 | `403` | Registration code missing (`code-required`) or wrong (`code-invalid`), the device is blocked (`blocked`), or a request from another website |
-| `404` | `rename`, `test`: the server does not know the device (`not-registered`). The page then registers it again the way a visit does. |
+| `404` | `messages`, `rename`, `test`: the server does not know the device (`not-registered`). The page then registers it again the way a visit does. |
 | `410` | `test`: the push service has given the subscription up (`expired`). The device was removed and can subscribe again. |
 | `413` | Body larger than 8 KB |
 | `415` | Content type is not `application/json` |
@@ -648,8 +686,10 @@ status shows the result of the last message with its day and time, for example
 
 The node sends the [Declarative Web Push](https://webkit.org/blog/16535/meet-declarative-web-push/)
 format (`{"web_push": 8030, "notification": {...}}`) when a click URL is known.
-Safari 18.4+ shows these messages without running the service worker. Other
-browsers pass the same JSON to the service worker of the subscribe app.
+Safari 18.4+ shows these messages without running the service worker, which is
+why the [message list](#message-list) comes from Node-RED and not from the
+device. Other browsers pass the same JSON to the service worker of the
+subscribe app.
 
 The badge count is sent as `app_badge` in two places: inside `notification`,
 where Safari 18.4 to 18.6 read it, and next to it, where Safari 26 and later
@@ -679,6 +719,10 @@ from the internet.
   the endpoint of its subscription, which only the device and its push
   service know, and one device gets five tests and ten new names within five
   minutes. A blocked device gets neither.
+- A device can only read its own messages. For that it has to bring the secret
+  that its messages are encrypted with, which its push service does not know.
+  Whoever holds the unlocked device can read them, as with the notifications
+  themselves.
 - The link and the QR code in the dialog of the subscribe node hold the
   address of the page and nothing else. The registration code is never part
   of them and has to be passed on separately.
@@ -688,11 +732,11 @@ from the internet.
   send that login along when it fetches the manifest, and it carries the icon
   for the iOS home screen in itself. Test such a login with an iPhone home
   screen app before you rely on it.
-- The page only has to be reachable while a device subscribes. Sending does
-  not need it: Node-RED connects to the push services, never the other way
-  round. A tap on a notification opens its click URL, so that URL has to be
-  reachable for the device. A path such as `/dashboard` leads to the host name
-  of the page: publish that path only behind a login.
+- The page only has to be reachable while a device subscribes or looks at its
+  messages. Sending does not need it: Node-RED connects to the push services,
+  never the other way round. A tap on a notification opens its click URL, so
+  that URL has to be reachable for the device. A path such as `/dashboard`
+  leads to the host name of the page: publish that path only behind a login.
 - Watch the output of the subscribe node and the device list of the config
   node. A device you do not know means that somebody else registered. Remove
   or block it there, and change the registration code: blocking stops one
@@ -782,6 +826,10 @@ Devices stay subscribed as long as three things stay together:
 | Public key and the settings of the nodes | Flow file, usually `flows.json` |
 | Private key and registration code | Credentials file, usually `flows_cred.json`. It is encrypted with `credentialSecret` from `settings.js` or, without that setting, with a key in `.config.runtime.json`. |
 | Devices | `<userDir>/web-push/<config-node-id>.json` |
+
+The last messages of the devices are in `<config-node-id>.messages.json` next
+to it. Without that file the lists on the devices start empty, and nothing
+else is missing.
 
 - **Backup**: a copy of the Node-RED user directory (usually `~/.node-red`)
   holds all of it, `settings.js` and `.config.runtime.json` included. The
@@ -914,6 +962,9 @@ The page can show more messages later on:
   this package. No address is sent to a service for it, and it never holds
   the registration code.
 - Push messages are encrypted end to end (`aes128gcm`).
+- The last messages of each device are stored on the Node-RED machine without
+  encryption, in a file that only the user of Node-RED may read. Set
+  **History** to `0` if they must not be stored.
 
 ## Limits
 

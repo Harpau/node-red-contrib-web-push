@@ -29,6 +29,7 @@ const ROUTES = [
   ["GET", "/push/icon-maskable-512.png"],
   ["POST", "/push/subscribe"],
   ["POST", "/push/unsubscribe"],
+  ["POST", "/push/messages"],
   ["POST", "/push/rename"],
   ["POST", "/push/test"],
 ];
@@ -1018,13 +1019,18 @@ test("a device may ask for five test notifications in five minutes", async () =>
   assert.deepEqual(node.warnings, []);
 });
 
-test("the routes for the name and the test only take JSON that the page itself sent", async () => {
+test("the routes for the name, the test and the messages only take JSON that the page itself sent", async () => {
   const calls = [];
   const { RED, configNode } = setup({ sendPush: async () => { calls.push(1); return { statusCode: 201 }; } });
   const subscription = createSubscription();
   await post(RED, "subscribe", { subscription, name: "Tablet" });
 
-  for (const [route, body] of [["rename", { endpoint: subscription.endpoint, name: "Other" }], ["test", { endpoint: subscription.endpoint }]]) {
+  const requests = [
+    ["rename", { endpoint: subscription.endpoint, name: "Other" }],
+    ["test", { endpoint: subscription.endpoint }],
+    ["messages", { endpoint: subscription.endpoint, auth: subscription.keys.auth }],
+  ];
+  for (const [route, body] of requests) {
     assert.equal((await post(RED, route, body, { "content-type": "text/plain" })).statusCode, 415, route);
     for (const site of ["cross-site", "same-site", "none"]) {
       assert.equal((await post(RED, route, body, { "sec-fetch-site": site })).statusCode, 403, `${route} ${site}`);
@@ -1042,7 +1048,7 @@ test("the routes for the name and the test only take JSON that the page itself s
   assert.equal(calls.length, 1);
 });
 
-test("a store that fails during a rename or a test is reported like any store failure", async () => {
+test("a store that fails during a rename, a test or the list of messages is reported like any store failure", async () => {
   const { RED, node, configNode } = setup({ sendPush: async () => ({ statusCode: 201 }) });
   const subscription = createSubscription();
   await post(RED, "subscribe", { subscription, name: "Tablet" });
@@ -1056,6 +1062,9 @@ test("a store that fails during a rename or a test is reported like any store fa
   const tested = await post(RED, "test", { endpoint: subscription.endpoint });
   assert.equal(tested.statusCode, 500);
   assert.deepEqual(tested.body, { error: "test notification failed" });
+  const messages = await post(RED, "messages", { endpoint: subscription.endpoint, auth: subscription.keys.auth });
+  assert.equal(messages.statusCode, 500);
+  assert.deepEqual(messages.body, { error: "messages could not be read" });
   assert.deepEqual(node.statusCalls.at(-1), { fill: "red", shape: "ring", text: "store error" });
   // Once per cause, as for the other routes.
   assert.deepEqual(node.errors, ["subscription store: EACCES: permission denied, open '/data/web-push/cfg-1.json'"]);
@@ -1257,4 +1266,90 @@ test("a device can leave and renew its subscription in any spelling of its endpo
   // What is no address at all belongs to no device.
   assert.deepEqual((await post(RED, "unsubscribe", { endpoint: "no address" })).body, { ok: true });
   assert.equal(node.sent.length, 3);
+});
+
+test("the page of a device gets the last messages it was sent, and only those", async () => {
+  const { RED, node, configNode } = setup({ sendPush: async () => ({ statusCode: 201 }), configOverrides: { historySize: 2 } });
+  const [tablet, phone] = [createSubscription(), createSubscription()];
+  await post(RED, "subscribe", { subscription: tablet, name: "Tablet" });
+  await post(RED, "subscribe", { subscription: phone, name: "Phone" });
+  const events = node.sent.length;
+  const messagesOf = ({ endpoint, keys }) => post(RED, "messages", { endpoint, auth: keys.auth });
+  const send = async (title, extra, ...devices) => {
+    const message = configNode.messageHistory.begin({ title, ...extra }, new Date(Date.UTC(2026, 11, 20, 12)));
+    for (const { endpoint } of devices) {
+      await configNode.keepMessage(message, endpoint);
+    }
+  };
+
+  const none = await messagesOf(tablet);
+  assert.equal(none.statusCode, 200);
+  assert.deepEqual(none.body, { ok: true, messages: [] });
+  // What a person is told stays out of every cache on the way.
+  assert.equal(none.headers["Cache-Control"], "no-store");
+
+  await send("One", {}, tablet, phone);
+  await send("Two", { body: "Cellar", navigate: "/dashboard" }, tablet);
+  await send("Three", {}, tablet);
+  const { body } = await messagesOf(tablet);
+  assert.deepEqual(body.messages.map(({ title, body: text, url, at }) => [title, text, url, at]), [
+    ["Three", undefined, undefined, "2026-12-20T12:00:00.000Z"],
+    ["Two", "Cellar", "/dashboard", "2026-12-20T12:00:00.000Z"],
+  ]);
+  assert.deepEqual(Object.keys(body.messages[0]), ["id", "at", "title", "body", "url"]);
+  assert.deepEqual((await messagesOf(phone)).body.messages.map(({ title }) => title), ["One"]);
+  // The address may be spelled differently, as for the other routes.
+  const spelled = phone.endpoint.replace("https://fcm.googleapis.com", "HTTPS://FCM.googleapis.com:443");
+  assert.equal((await messagesOf({ ...phone, endpoint: spelled })).body.messages.length, 1);
+
+  // A test from the page is a message like any other.
+  await post(RED, "test", { endpoint: phone.endpoint });
+  assert.deepEqual((await messagesOf(phone)).body.messages.map(({ title }) => title), ["Haus <Alarm>", "One"]);
+
+  // Reading is no change of the device: no flow hears of it.
+  assert.equal(node.sent.length, events);
+  assert.deepEqual([...node.errors, ...node.warnings, ...configNode.warnings], []);
+});
+
+test("the messages of a device need its secret, which its push service does not have", async () => {
+  const { RED, configNode, node } = setup();
+  const [tablet, phone] = [createSubscription(), createSubscription()];
+  await post(RED, "subscribe", { subscription: tablet, name: "Tablet" });
+  await post(RED, "subscribe", { subscription: phone, name: "Phone" });
+  await configNode.keepMessage(configNode.messageHistory.begin({ title: "Secret" }, new Date()), tablet.endpoint);
+
+  for (const auth of [undefined, null, "", 42, {}, "AAAA", phone.keys.auth, tablet.keys.p256dh]) {
+    const res = await post(RED, "messages", { endpoint: tablet.endpoint, auth });
+    assert.equal(res.statusCode, 200, String(auth));
+    assert.deepEqual(res.body, { ok: true, messages: [] }, String(auth));
+  }
+
+  for (const endpoint of [undefined, "", 42, null]) {
+    const res = await post(RED, "messages", { endpoint, auth: tablet.keys.auth });
+    assert.equal(res.statusCode, 400, String(endpoint));
+    assert.deepEqual(res.body, { error: "endpoint is missing" });
+  }
+  assert.equal((await call(RED.httpNode.find("POST", "/push/messages"), createStreamRequest("null"))).statusCode, 400);
+  const unknown = await post(RED, "messages", { ...tablet, endpoint: createSubscription().endpoint, auth: tablet.keys.auth });
+  assert.equal(unknown.statusCode, 404);
+  assert.deepEqual(unknown.body, { error: "device is not registered", reason: "not-registered" });
+
+  // A blocked device is not shown what it was sent before either.
+  await configNode.store.setBlocked([node.sent[0].payload.id], true);
+  const blocked = await post(RED, "messages", { endpoint: tablet.endpoint, auth: tablet.keys.auth });
+  assert.equal(blocked.statusCode, 403);
+  assert.deepEqual(blocked.body, { error: "device is blocked", reason: "blocked" });
+});
+
+test("the page has a list of messages only where they are kept", async () => {
+  for (const [historySize, history] of [[undefined, true], [5, true], ["0", false]]) {
+    const { RED } = setup({ configOverrides: { historySize } });
+    const { body } = await call(RED.httpNode.find("GET", "/push/"), { originalUrl: "/push/" });
+    assert.ok(body.includes(`"history":${history}`), String(historySize));
+  }
+  // An older page that is still open asks nevertheless and gets an empty list.
+  const { RED } = setup({ configOverrides: { historySize: 0 } });
+  const subscription = createSubscription();
+  await post(RED, "subscribe", { subscription, name: "Tablet" });
+  assert.deepEqual((await post(RED, "messages", { endpoint: subscription.endpoint, auth: subscription.keys.auth })).body, { ok: true, messages: [] });
 });
