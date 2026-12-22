@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.8.0 (2026-12-22, not published to npm)
+## 0.8.0 (2026-12-22)
+
+The first version on npm.
 
 Fewer lost notifications and fewer surprises: a tap can lead to a page of your
 choice for every send node at once, a notification survives a short failure of
