@@ -1217,11 +1217,14 @@ test("days and times are written the way the device does, in the language of the
 const CROSS = { className: "delete", text: "\u00d7", label: texts.deleteMessage };
 const QUESTION = { className: "delete asking", text: texts.deleteNow, label: texts.deleteNow };
 const shown = ({ button }) => ({ className: button.className, text: button.textContent, label: button.attributes["aria-label"] });
+const OPEN = "translateX(-96px)";
+const isOpen = ({ button, card }) => button.className === "delete asking" && card.style.transform === OPEN;
+const isClosed = ({ button, card }) => button.className === "delete" && card.style.transform === "" && card.className === "message-card";
 const titlesOf = (app) => app.messages().flatMap(([, group]) => group.map(({ title }) => title));
 
 test("a message is deleted with a second tap on its button", async () => {
   const { app, server, subscription } = await openList({ messages: [message("c"), message("b"), message("a")] });
-  const { button, failed } = app.deletion("Title b");
+  const { button, card, failed } = app.deletion("Title b");
   assert.equal(button.type, "button");
   assert.deepEqual(shown({ button }), CROSS);
   assert.equal(failed.hidden, true);
@@ -1229,6 +1232,8 @@ test("a message is deleted with a second tap on its button", async () => {
   // The first tap only asks: what is deleted does not come back.
   await button.click();
   assert.deepEqual(shown({ button }), QUESTION);
+  // The message makes room for the button.
+  assert.equal(card.style.transform, OPEN);
   assert.deepEqual(paths(app), ["subscribe", "messages"]);
   // The finger of the second tap comes down on the button itself.
   app.touch(button);
@@ -1346,5 +1351,192 @@ test("a message is deleted once, however often its button is tapped", async () =
   assert.equal(paths(app).filter((path) => path === "delete-message").length, 1);
   release([200, { ok: true }]);
   await first;
+  assert.deepEqual(app.messages(), []);
+});
+
+test("a short swipe to the left shows the button that deletes the message", async () => {
+  const { app } = await openList({ messages: [message("b"), message("a")] });
+  const first = app.deletion("Title b");
+  assert.ok(isClosed(first));
+  // The message follows the finger from where it is clear that this is a swipe.
+  const { go, lift } = app.finger(first.card, [[-5], [-10]], { end: null });
+  assert.equal(first.card.className, "message-card swiping");
+  go(-40);
+  assert.equal(first.card.style.transform, "translateX(-30px)");
+  assert.deepEqual(shown(first), QUESTION);
+  go(-60);
+  await lift();
+  assert.ok(isOpen(first));
+  assert.equal(first.card.className, "message-card");
+  assert.deepEqual(paths(app), ["subscribe", "messages"]);
+
+  // The next one that opens closes it.
+  const second = app.deletion("Title a");
+  await app.finger(second.card, [[-10], [-60]]).done;
+  assert.ok(isClosed(first));
+  assert.ok(isOpen(second));
+  await second.button.click();
+  assert.equal(app.state.requests.at(-1).body.id, "a");
+  assert.deepEqual(titlesOf(app), ["Title b"]);
+});
+
+test("a long swipe to the left deletes the message at once", async () => {
+  const { app } = await openList({ messages: [message("c"), message("b"), message("a")] });
+  const { button, card } = app.deletion("Title b");
+  // Half of the width is 170 pixels, and the swipe counts from its tenth.
+  const { go, lift } = app.finger(card, [[-10], [-180]], { end: null });
+  assert.equal(button.className, "delete asking");
+  // The button says that the message goes when the finger is lifted now ...
+  go(-181);
+  assert.equal(button.className, "delete asking far");
+  // ... and that it stays when the finger goes back.
+  go(-100);
+  assert.equal(button.className, "delete asking");
+  go(-900);
+  // Not farther than out of its place.
+  assert.equal(card.style.transform, "translateX(-340px)");
+  go(-250);
+  assert.deepEqual(paths(app), ["subscribe", "messages"]);
+  await lift();
+  assert.deepEqual(app.state.requests.at(-1).path, "delete-message");
+  assert.equal(app.state.requests.at(-1).body.id, "b");
+  assert.deepEqual(titlesOf(app), ["Title c", "Title a"]);
+
+  // Also in two steps, from the button on.
+  const next = app.deletion("Title c");
+  await app.finger(next.card, [[-10], [-60]]).done;
+  await app.finger(next.card, [[-10], [-90]]).done;
+  assert.deepEqual(titlesOf(app), ["Title a"]);
+});
+
+test("a swipe that is no swipe to the left leaves the message where it is", async () => {
+  const { app } = await openList({ messages: [message("a")] });
+  const only = app.deletion("Title a");
+  const swipes = {
+    "too short": [[-9]],
+    "to the right": [[10], [80]],
+    "down": [[-9, 12], [-12, 30], [-60, 70]],
+    "back again": [[-10], [-80], [-25]],
+    "hardly started": [[-10], [-33]],
+  };
+  for (const [name, points] of Object.entries(swipes)) {
+    await app.finger(only.card, points).done;
+    assert.ok(isClosed(only), name);
+  }
+  // To the right there is nothing, so nothing begins.
+  const right = app.finger(only.card, [[10], [80]], { end: null });
+  assert.ok(isClosed(only));
+  await right.lift();
+  // The browser scrolls, or a second finger comes down.
+  await app.finger(only.card, [[-10], [-300]], { end: "pointercancel" }).done;
+  assert.ok(isClosed(only));
+  const first = app.finger(only.card, [[-10], [-60]], { end: null });
+  app.finger(only.card, [[-10], [-300]], { pointerId: 2, isPrimary: false });
+  assert.equal(only.card.style.transform, "translateX(-50px)");
+  await first.lift();
+  assert.ok(isOpen(only));
+  app.touch();
+  // A mouse has the button for it, and marks text.
+  await app.finger(only.card, [[-10], [-300]], { pointerType: "mouse" }).done;
+  assert.ok(isClosed(only));
+  assert.deepEqual(paths(app), ["subscribe", "messages"]);
+});
+
+test("a message that is open closes with a swipe to the right or a tap, which opens no link", async () => {
+  const { app } = await openList({ messages: [message("b"), message("a")] });
+  const [first, second] = ["Title b", "Title a"].map((title) => app.deletion(title));
+  assert.equal(await app.tap(first.card), true);
+  const open = async () => {
+    await app.finger(first.card, [[-10], [-60]]).done;
+    assert.ok(isOpen(first));
+  };
+
+  await open();
+  // Where the browser reports a click after a swipe, it is none.
+  assert.equal(first.card.dispatch("click", { detail: 1 }).defaultPrevented, true);
+  await app.finger(first.card, [[10], [20]]).done;
+  assert.ok(isOpen(first), "hardly moved");
+  await app.finger(first.card, [[10], [40]]).done;
+  assert.ok(isClosed(first));
+
+  await open();
+  // Not farther to the right than its place.
+  const { lift } = app.finger(first.card, [[10], [300]], { end: null });
+  assert.equal(first.card.style.transform, "");
+  await lift();
+  assert.ok(isClosed(first));
+
+  for (const options of [{}, { pointerType: "mouse" }]) {
+    await open();
+    assert.equal(await app.tap(first.card, options), false);
+    assert.ok(isClosed(first));
+    await open();
+    assert.equal(await app.tap(second.card, options), false);
+    assert.ok(isClosed(first));
+    assert.equal(await app.tap(second.card, options), true);
+  }
+
+  // The keyboard opens the link whatever a finger did before.
+  await open();
+  assert.equal(second.card.dispatch("click", { detail: 0 }).defaultPrevented, false);
+});
+
+test("a message that a swipe could not delete comes back and says so", async () => {
+  let release;
+  const { app } = await openList({
+    messages: [message("a")],
+    respond: (path) => (path === "delete-message" ? new Promise((resolve) => { release = resolve; }) : refresh()),
+  });
+  const only = app.deletion("Title a");
+  await app.finger(only.card, [[-10], [-250]]).done;
+  assert.equal(only.card.style.transform, "translateX(-340px)");
+  // Another finger changes nothing while the answer is under way.
+  await app.finger(only.card, [[-10], [-250]]).done;
+  assert.equal(only.card.style.transform, "translateX(-340px)");
+  assert.equal(paths(app).filter((path) => path === "delete-message").length, 1);
+  release([500, { error: "message could not be deleted" }]);
+  await app.settle();
+  assert.ok(isClosed(only));
+  assert.equal(only.failed.hidden, false);
+  assert.deepEqual(titlesOf(app), ["Title a"]);
+});
+
+test("the button that a swipe has shown takes the finger itself, not only a click", async () => {
+  let release;
+  const { app } = await openList({
+    messages: [message("a")],
+    respond: (path) => (path === "delete-message" ? new Promise((resolve) => { release = resolve; }) : refresh()),
+  });
+  const only = app.deletion("Title a");
+  const deletions = () => paths(app).filter((path) => path === "delete-message").length;
+  const finger = { clientX: 300, clientY: 200, pointerType: "touch", pointerId: 1, isPrimary: true };
+  const press = async (down = {}, up = {}) => {
+    only.button.dispatch("pointerdown", { ...finger, ...down });
+    app.touch(only.button);
+    only.button.dispatch("pointerup", { ...finger, ...down, ...up });
+    await app.settle();
+  };
+  // Where the message is closed, as for a screen reader, the click that follows opens it.
+  await press();
+  assert.ok(isClosed(only));
+  await only.button.click();
+  assert.ok(isOpen(only));
+
+  // A finger that slides off, a second one, and a mouse, which always brings its click.
+  await press({}, { clientX: 290 });
+  await press({}, { clientY: 210 });
+  await press({ isPrimary: false });
+  await press({ pointerType: "mouse" });
+  assert.equal(deletions(), 0);
+  assert.ok(isOpen(only));
+
+  await press({}, { clientX: 296, clientY: 204 });
+  assert.equal(deletions(), 1);
+  await press();
+  // The click of the same tap.
+  await only.button.click();
+  assert.equal(deletions(), 1);
+  release([200, { ok: true }]);
+  await app.settle();
   assert.deepEqual(app.messages(), []);
 });

@@ -225,6 +225,84 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
     assert.equal(await watcher.page.isVisible("#messages"), false);
   });
 
+  await t.test("on a phone a swipe to the left deletes a message", async () => {
+    const phone = await newDevice({ locale: "en-US", viewport: { width: 390, height: 480 }, isMobile: true, hasTouch: true });
+    await phone.visit();
+    await phone.page.fill("#name", "Phone");
+    await phone.page.fill("#code", CODE);
+    await phone.page.tap("#enable");
+    await eventually(() => phone.page.innerText("#messages"), en.noMessages);
+    for (let sent = 0; sent < 8; sent += 1) {
+      const answer = await instance.request({
+        method: "POST",
+        path: "/test-flow/send",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ devices: ["Phone"] }),
+      });
+      assert.equal(answer.json().sent, 1);
+    }
+    await phone.visit();
+    const count = () => phone.page.locator(".message").count();
+    await eventually(count, 8);
+
+    // Real touches: the browser decides itself what is a swipe, a tap or scrolling.
+    const session = await phone.context.newCDPSession(phone.page);
+    const finger = async (item, dx, dy) => {
+      const box = await item.boundingBox();
+      const [x, y] = [box.x + box.width * 0.8, box.y + box.height / 2];
+      const touch = (type, touchPoints) => session.send("Input.dispatchTouchEvent", { type, touchPoints });
+      await touch("touchStart", [{ x, y }]);
+      for (let step = 1; step <= 10; step += 1) {
+        await touch("touchMove", [{ x: x + (dx * step) / 10, y: y + (dy * step) / 10 }]);
+      }
+      await touch("touchEnd", []);
+    };
+    const message = phone.page.locator(".message").nth(1);
+    const button = message.locator("button");
+    const label = () => button.getAttribute("aria-label");
+    // How far the message has slid to the left.
+    const slid = () => message.evaluate((item) => Math.round(item.firstElementChild.getBoundingClientRect().left - item.getBoundingClientRect().left - item.clientLeft));
+
+    // The button of a computer takes no room here, but a screen reader finds it.
+    assert.ok((await button.boundingBox()).width <= 1);
+    assert.equal(await label(), en.deleteMessage);
+
+    await finger(message, -20, -150);
+    await eventually(() => phone.page.evaluate(() => window.scrollY > 50), true);
+    assert.deepEqual([await slid(), await label()], [0, en.deleteMessage]);
+
+    // A new visit, because the page goes on scrolling for a while.
+    await phone.visit();
+    await eventually(count, 8);
+    const before = await message.boundingBox();
+    await finger(message, -90, 5);
+    await eventually(slid, -96);
+    assert.equal(await label(), en.deleteNow);
+    assert.deepEqual(await message.boundingBox(), before);
+    // A tap on the message closes it and does not open its link.
+    await phone.page.touchscreen.tap(before.x + 60, before.y + before.height / 2);
+    await eventually(slid, 0);
+    assert.equal(await label(), en.deleteMessage);
+
+    await finger(message, -90, 5);
+    await eventually(slid, -96);
+    await phone.page.touchscreen.tap(before.x + before.width - 40, before.y + before.height / 2);
+    await eventually(count, 7);
+    await finger(message, -280, 5);
+    await eventually(count, 6);
+    assert.equal(new URL(phone.page.url()).pathname, "/push/");
+    await phone.visit();
+    await eventually(count, 6);
+
+    await phone.page.touchscreen.tap(before.x + 60, before.y + before.height / 2);
+    await phone.page.waitForURL(`${origin}/dashboard`);
+    await phone.visit();
+    await phone.page.tap("#settings-title");
+    await phone.page.tap("#disable");
+    await eventually(() => instance.stored().map(({ name }) => name), ["Kitchen tablet"]);
+    assert.deepEqual(phone.problems, []);
+  });
+
   await t.test("a device that unsubscribes while the server is away is removed on its next visit", async () => {
     const away = (route) => route.abort("connectionrefused");
     await tablet.page.route("**/push/unsubscribe", away);

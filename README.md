@@ -341,11 +341,12 @@ page is open, it asks for new messages every 15 seconds.
   on the screen because of its `tag`.
 - The list comes from Node-RED, so Node-RED has to be reachable when the page
   is opened. On the device only the ids of the messages it has seen are kept.
-- The **×** of a message deletes it: the first tap turns it into a **Delete**
-  button, the second tap on the same place deletes the message, and a tap
-  anywhere else keeps it. A deleted message does not come back. Other devices
-  that got the same message keep it, and a notification that is still on the
-  screen of the device stays there.
+- A swipe to the left on a message shows a **Delete** button. A swipe over more
+  than half of the message deletes it at once. On a computer the **×** of the
+  message shows the button, and a tap or click anywhere else keeps the message.
+  A deleted message does not come back. Other devices that got the same message
+  keep it, and a notification that is still on the screen of the device stays
+  there.
 - A device that is removed, unsubscribes or renews its subscription starts
   with an empty list.
 - **History** in the config node sets how many messages there are; `0`

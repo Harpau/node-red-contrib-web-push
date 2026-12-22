@@ -9,6 +9,9 @@ const { createSubscription } = require("./fixtures");
 // with stand-ins for the few browser objects it uses. This is no browser:
 // it checks what the script shows and sends, not how the page looks.
 
+/** How wide every element is, in pixels. Only the messages in the list are asked for it. */
+const CARD_WIDTH = 340;
+
 function createElement(hidden = false, gesture = {}) {
   const listeners = new Map();
   // What a handler started without waiting for it, such as a click from the keyboard.
@@ -22,6 +25,11 @@ function createElement(hidden = false, gesture = {}) {
     focused: false,
     children: [],
     attributes: {},
+    style: {},
+    offsetWidth: CARD_WIDTH,
+    contains(other) {
+      return other === this || this.children.some((child) => child.contains(other));
+    },
     setAttribute(name, value) {
       this.attributes[name] = value;
     },
@@ -36,6 +44,12 @@ function createElement(hidden = false, gesture = {}) {
     },
     focus() {
       this.focused = true;
+    },
+    /** Whether it reacts to this kind of event is up to the element. Returns the event. */
+    dispatch(type, details = {}) {
+      const event = { type, target: this, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...details };
+      listeners.get(type)?.(event);
+      return event;
     },
     /** Triggers the click handler and waits until it has finished. */
     async click() {
@@ -239,20 +253,50 @@ async function openPage({
       }
       const [headings, lists] = ["h2", "ul"].map((tag) => element("message-list").children.filter((child) => child.tag === tag));
       return headings.map((heading, index) => [heading.textContent, lists[index].children.map((item) => {
-        const [box] = item.children;
+        const [box] = item.children[0].children;
         const [head, body] = box.children;
         const [title, time] = head.children;
         return { title: title.textContent, body: body?.textContent, time: time.textContent, href: box.href, isNew: item.className === "message new" };
       })]);
     },
-    /** What belongs to deleting the message with this title: `button` and `failed`, the text about a failure. */
+    /**
+     * What belongs to deleting the message with this title: its `button`,
+     * `failed`, the text about a failure, and the `card` that slides aside.
+     */
     deletion(title) {
       const items = element("message-list").children.filter((child) => child.tag === "ul").flatMap((list) => list.children);
-      const [, button, failed] = items.find((item) => item.children[0].children[0].children[0].textContent === title).children;
-      return { button, failed };
+      const [card, button] = items.find((item) => item.children[0].children[0].children[0].children[0].textContent === title).children;
+      return { button, card, failed: card.children[1] };
     },
     /** A finger comes down on an element, or on the page itself. */
     touch: (target = document) => documentListeners.get("pointerdown")({ target }),
+    /**
+     * A finger on a message: it comes down in the middle of the card, goes to
+     * each of the points `[x, y]`, counted from there, and is lifted. With
+     * `end` null it stays where it is, and with "pointercancel" the browser
+     * takes the touch for itself, as it does to scroll. `lift` lifts it later.
+     */
+    finger(card, points = [], { end = "pointerup", pointerType = "touch", pointerId = 1, isPrimary = true } = {}) {
+      let at = { clientX: 170, clientY: 300 };
+      const details = () => ({ ...at, pointerType, pointerId, isPrimary });
+      card.dispatch("pointerdown", details());
+      documentListeners.get("pointerdown")({ target: card });
+      const go = (x, y = 0) => {
+        at = { clientX: 170 + x, clientY: 300 + y };
+        card.dispatch("pointermove", details());
+      };
+      const lift = (type = "pointerup") => {
+        card.dispatch(type, details());
+        return settle();
+      };
+      points.forEach((point) => go(...point));
+      return { go, lift, done: end ? lift(end) : settle() };
+    },
+    /** A tap on a message, with the click that follows it. Says whether the link of the message was opened. */
+    async tap(card, options) {
+      await this.finger(card, [], options).done;
+      return !card.dispatch("click", { detail: 1 }).defaultPrevented;
+    },
     /** What surrounds the list: its note, the sentence about the page, and the settings with their heading. */
     frame: () => ({
       note: element("messages-note").textContent,

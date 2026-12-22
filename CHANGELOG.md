@@ -1,15 +1,17 @@
 # Changelog
 
-## 0.11.0 (2026-12-22)
+## 0.11.1 (2026-12-22)
 
-Single messages can be deleted from the list on the page.
+Single messages can be deleted from the list on the page. 0.11.0 was a test
+version that was never published; there a message was deleted with two taps.
 
 ### Added
 
-- Every message in the list has a **×**. The first tap turns it into a
-  **Delete** button at the same place, the second tap deletes the message. A
-  tap anywhere else keeps it. The message leaves the list of this device only:
-  other devices that got it keep it.
+- A swipe to the left on a message in the list shows a **Delete** button, and
+  a long swipe deletes the message at once, as in the mail app of a phone. On a
+  computer a **×** on the message shows the button. A tap anywhere else keeps
+  the message. It leaves the list of this device only: other devices that got
+  it keep it.
 - The page has a new route, `POST <path>/delete-message`.
 
 ### Updating
