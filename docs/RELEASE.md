@@ -1,31 +1,19 @@
 # Veroeffentlichung auf npm
 
-0.8.0 ist die erste Version fuer npm. Alle frueheren tragen im Changelog den Zusatz `not published to npm`. Was wirklich auf npm liegt, zeigt `npm view @compeso/node-red-contrib-web-push versions`. Jede Veroeffentlichung braucht eine ausdrueckliche Freigabe (AGENTS.md, Nicht-Ziele).
+0.8.0 ist seit dem 2026-12-22 die erste Version auf npm. Alle frueheren tragen im Changelog den Zusatz `not published to npm`. Was wirklich auf npm liegt, zeigt `npm view @compeso/node-red-contrib-web-push versions`. Jede Veroeffentlichung braucht eine ausdrueckliche Freigabe (AGENTS.md, Nicht-Ziele).
 
-## Stand der Vorbereitung
+## Stand
 
 - `node-red-dev validate` (0.1.6), das Pruefwerkzeug von Node-RED, bemaengelt am gepackten Paket nichts: Lizenz, Repository, Name mit Scope, Schluesselwort, Node.js- und Node-RED-Version, Beispiele fuer alle Nodes, Abhaengigkeiten. Es weist nur darauf hin, dass Node-RED 1 bis 3 nicht unterstuetzt werden; das ist so gewollt.
 - Name: Unter dem Scope `@compeso` veroeffentlicht das npm-Konto `harpau` schon andere Pakete. Ohne Scope gibt es denselben Namen seit 2018 von einem anderen Autor (`node-red-contrib-web-push`, zuletzt 0.0.4 von 2021). Die Typnamen ueberschneiden sich nicht: Dessen Nodes heissen `web-push`, `web-push-notification` und `vapid-configuration`. Auch von 804 Node-RED-Paketen, die eine Suche auf npm am 2026-12-22 zu Push und Benachrichtigungen fand, nennt keines einen der vier Typnamen dieses Pakets.
 - `.github/workflows/release.yml` stellt eine Version zur Freigabe bereit. Der Workflow laeuft nur, wenn ein Mensch ihn startet, prueft Zweig, Version und Changelog, laesst alle Pruefungen der CI laufen und endet mit `npm stage publish`. Damit liegt die Version auf npm, ist aber noch nicht oeffentlich.
 
-## Einmalig: die erste Version
+## Erledigt: die erste Version
 
-Die erste Version veroeffentlicht ein Mensch von Hand, weil sich der Workflow erst fuer ein Paket einrichten laesst, das es auf npm schon gibt. Mit `npm stage publish` liesse sie sich seit Oktober 2026 auch zur Freigabe bereitstellen, aber dabei entsteht eine oeffentlich sichtbare Platzhalter-Version `0.0.0-stage`.
+0.8.0 hat der Projektinhaber am 2026-12-22 selbst veroeffentlicht und danach auf https://flows.nodered.org/add/node in die [Flow Library](https://flows.nodered.org/node/@compeso/node-red-contrib-web-push) eingetragen. Der Workflow konnte das nicht uebernehmen, weil er sich erst fuer ein Paket einrichten laesst, das es auf npm schon gibt.
 
-1. Das GitHub-Repository oeffentlich schalten. Bleibt es privat, fuehren die Links der npm-Seite (Repository, Issues, Homepage) fuer alle anderen ins Leere, und npm erzeugt fuer spaetere Versionen keinen Herkunftsnachweis (Provenance).
-2. Der Eintrag der Version im Changelog steht auf main und traegt keinen Zusatz `not published to npm`.
-3. In einem frischen Klon von main, mit einem npm-Konto, das unter `@compeso` veroeffentlichen darf:
-
-   ```bash
-   npm ci
-   npm test
-   npm pack --dry-run
-   npm login
-   npm publish
-   ```
-
-   `npm publish` nimmt statt des Klons auch eine Paketdatei von `npm pack`: `npm publish ./compeso-node-red-contrib-web-push-<version>.tgz`. npm fragt nach dem zweiten Faktor. Eine veroeffentlichte Version laesst sich nicht aendern und nur unter engen Bedingungen zurueckziehen.
-4. Das Paket in die Flow Library eintragen: auf https://flows.nodered.org/add/node den Paketnamen angeben. Node-RED uebernimmt Pakete seit 2020 nicht mehr von selbst.
+- Das GitHub-Repository ist seitdem oeffentlich. Waere es wieder privat, fuehrten die Links der npm-Seite (Repository, Issues, Homepage) fuer alle anderen ins Leere, und npm erzeugte fuer spaetere Versionen keinen Herkunftsnachweis (Provenance).
+- npm zeigt neben 0.8.0 eine Version `0.0.0-stage`. Das ist der Platzhalter, den npm anlegt, wenn ein neues Paket zur Freigabe bereitgestellt wird; er enthaelt nur einen Hinweistext. `latest` zeigt auf 0.8.0, eine Installation ohne Versionsangabe bekommt also das Paket.
 
 ## Vor der zweiten Version: den Workflow einrichten
 
@@ -47,5 +35,7 @@ Erst einrichten, wenn die naechste Version ansteht: Eine neue Verbindung verfael
 2. Auf GitHub unter Actions den Workflow "Release" auf main starten und die Version zur Bestaetigung eintippen.
 3. Auf npmjs.com unter "Staged Packages" den Inhalt pruefen und die Version mit dem zweiten Faktor freigeben oder verwerfen. Erst die Freigabe macht sie oeffentlich.
 4. In der Flow Library auf der Seite des Pakets "request refresh" waehlen (nur angemeldet sichtbar).
+
+Eine veroeffentlichte Version laesst sich nicht aendern und nur unter engen Bedingungen zurueckziehen. Ohne den Workflow geht es von Hand: in einem frischen Klon von main `npm ci`, `npm test` und `npm publish`, mit einem npm-Konto, das unter `@compeso` veroeffentlichen darf. npm fragt dabei nach dem zweiten Faktor.
 
 Quellen, gelesen am 2026-12-21 und 2026-12-22: [Trusted Publishers](https://docs.npmjs.com/trusted-publishers), [Staged Publishing](https://docs.npmjs.com/staged-publishing), [Staged Publishing fuer neue Pakete](https://github.blog/changelog/2026-10-02-npm-staged-publishing-now-supports-creating-new-packages), [`npm stage`](https://docs.npmjs.com/cli/v12/commands/npm-stage/), [Paketregeln von Node-RED](https://nodered.org/docs/creating-nodes/packaging).
