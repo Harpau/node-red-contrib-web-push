@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.10.0 (2026-12-22)
+
+The page shows a device its last messages, also the ones that were gone from
+the screen before anyone read them.
+
+### Added
+
+- The page opens with the last messages that were sent to the device. New ones
+  stand at the top and are marked, the others follow by day, and a tap on a
+  message opens its click URL. While the page is open, it asks for new messages
+  every 15 seconds. Every device sees only its own.
+- `web-push config`: **History** sets how many messages are kept for each
+  device, 20 unless set otherwise and at most 100. `0` switches the list off
+  and deletes what was kept.
+- The page has a new route, `POST <path>/messages`.
+
+### Changed
+
+- On the page of a subscribed device the name, the test and the button that
+  disables notifications are folded away under **Settings**, below the
+  messages. With **History** at `0` the page looks as before.
+
+### Updating
+
+- The list is on after the update, also for config nodes that exist already,
+  and starts empty. It fills with the messages sent from then on.
+- For the list Node-RED stores title, text, click URL and time of these
+  messages in `<config-node-id>.messages.json` next to the subscriptions, not
+  encrypted. Only the user of Node-RED may read the file. Set **History** to
+  `0` if messages must not be stored there.
+- Behind a reverse proxy that lets only single paths of the page through, the
+  new route has to be added.
+
 ## 0.9.0 (2026-12-22)
 
 Every device gets a name, so that the device list says which one is which.

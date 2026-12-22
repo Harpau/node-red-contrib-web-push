@@ -6,6 +6,7 @@
       "privateKey": "Privater Schlüssel",
       "generate": "VAPID-Schlüssel erzeugen",
       "maxSubscriptions": "Max. Geräte",
+      "historySize": "Verlauf",
       "clickUrl": "Klick-URL",
       "pushServices": "Push-Dienste",
       "devices": "Geräte"
@@ -17,11 +18,13 @@
       "subject": "Kontakt für die Push-Dienste: die eigene <code>mailto:</code>-Adresse oder eine eigene <code>https:</code>-Adresse.",
       "keys": "Die Schlüssel einmal erzeugen und dann übernehmen (deploy). Angemeldete Geräte sind an dieses Schlüsselpaar gebunden, deshalb beim Wiederherstellen oder Umziehen von Node-RED beibehalten.",
       "maxSubscriptions": "Sind so viele Geräte angemeldet, werden neue abgewiesen. Gesperrte Geräte zählen mit.",
+      "historySize": "Wie viele seiner letzten Nachrichten die Anmeldeseite einem Gerät zeigt, höchstens 100. Ihre Texte stehen dafür in einer Datei von Node-RED. 0: keine Liste, und nichts wird aufbewahrt.",
       "clickUrl": "Wird beim Antippen einer Benachrichtigung geöffnet, wenn der Send-Node keine Klick-URL nennt. Ein Pfad wie <code>/dashboard</code> genügt. Leer: die Anmeldeseite.",
       "pushServices": "Nur für einen eigenen Push-Dienst: dessen Rechnername, mehrere durch Kommas getrennt. Die Push-Dienste der bekannten Browser sind immer erlaubt, alle anderen Rechner bleiben gesperrt.",
       "devices": "Was in dieser Liste geschieht, gilt sofort, ohne Übernahme (deploy), auch wenn dieser Dialog abgebrochen wird."
     },
     "invalid": {
+      "historySize": "Verlauf: eine ganze Zahl von 0 bis 100",
       "clickUrl": "Klick-URL: eine Adresse mit http:// oder https:// oder ein Pfad wie /dashboard",
       "pushServices": "Push-Dienste: nur Rechnernamen wie push.example.com, durch Kommas getrennt"
     },

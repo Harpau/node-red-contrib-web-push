@@ -26,6 +26,13 @@
       Geräte zählen mit. Der Wert sollte nah an der erwarteten Zahl von Geräten liegen: Erreichen
       Fremde doch einmal die Anmeldeseite, hindert diese Grenze sie daran, die Liste zu
       füllen.</dd>
+    <dt class="optional">Verlauf <span class="property-type">number</span></dt>
+    <dd>Wie viele Nachrichten für jedes Gerät aufbewahrt werden, von 0 bis 100. Voreinstellung
+      20. Die Anmeldeseite zeigt sie dem Gerät, die neueste zuerst, auch solche, die von seinem
+      Bildschirm verschwunden oder dort nie erschienen sind. Aufbewahrt wird eine Nachricht,
+      sobald ihr Push-Dienst sie angenommen hat, auch eine Testnachricht. Mit <code>0</code> hat
+      die Seite keine Liste, und die bisher aufbewahrten Nachrichten werden mit der Übernahme
+      (deploy) gelöscht.</dd>
     <dt class="optional">Klick-URL <span class="property-type">string</span></dt>
     <dd>Wohin das Antippen einer Benachrichtigung führt, wenn weder <code>msg.payload.url</code>
       noch der Node <i>web push send</i> ein Ziel nennt, zum Beispiel zu einem Dashboard: eine
@@ -98,10 +105,16 @@
     Adresse und die Schlüssel jedes Geräts. Zusammen mit dem privaten Schlüssel genügt das, um
     diesen Geräten Benachrichtigungen zu senden. Die Datei deshalb so sicher verwahren wie die
     Datei mit den Credentials, und sie in Sicherungen aufnehmen.</p>
-  <p>Die Datei gehört nicht zum Flow. Ein exportierter oder kopierter Flow enthält keine Geräte,
+  <p><b>Die Datei mit den Nachrichten.</b> Daneben enthält
+    <code>&lt;config-id&gt;.messages.json</code> Titel, Text, Klick-URL und Zeit der Nachrichten,
+    die <b>Verlauf</b> aufbewahrt. Sie sind dort nicht verschlüsselt. Neue Nachrichten werden
+    höchstens alle 30 Sekunden geschrieben und wenn der Konfigurations-Node schließt, damit
+    häufiges Senden keine SD-Karte abnutzt. Ein Gerät, das entfernt wird oder sich abmeldet,
+    nimmt seine Nachrichten mit, ebenso eines, das seine Anmeldung erneuert.</p>
+  <p>Die Dateien gehören nicht zum Flow. Ein exportierter oder kopierter Flow enthält keine Geräte,
     ein Konfigurations-Node mit anderer ID beginnt mit leerer Liste, und das Löschen des
-    Konfigurations-Nodes lässt die Datei liegen.</p>
-  <p>Lässt sich die Datei nicht als Liste von Anmeldungen lesen, wird sie in
+    Konfigurations-Nodes lässt die Dateien liegen.</p>
+  <p>Lässt sich die Datei mit den Anmeldungen nicht als Liste von Anmeldungen lesen, wird sie in
     <code>&lt;config-id&gt;.json.broken-&lt;time&gt;</code> umbenannt, eine Warnung steht im Log,
     und die Liste beginnt leer. Die Geräte müssen sich dann neu anmelden.</p>
   <p><b>Berechtigungen.</b> Mit <code>adminAuth</code> braucht die Liste die Berechtigung

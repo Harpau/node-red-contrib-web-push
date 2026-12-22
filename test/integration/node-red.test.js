@@ -7,6 +7,7 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const { isAnsweredByEditor } = require("../../lib/http-routes");
+const { createCertificate, startPushService } = require("../helpers/browser");
 const { createSubscription } = require("../helpers/fixtures");
 const { APP_TITLE, findNodeRed, startNodeRed } = require("../helpers/node-red-instance");
 
@@ -111,7 +112,7 @@ for (const variant of VARIANTS) {
         assert.equal(res.headers["x-test-middleware"], "applied", route);
         assert.equal((await instance.request({ path: route, headers: { "X-Test-Block": "1" } })).status, 418, route);
       }
-      for (const route of ["subscribe", "unsubscribe", "rename", "test"]) {
+      for (const route of ["subscribe", "unsubscribe", "rename", "messages", "test"]) {
         const blocked = await post(instance, route, { subscription: first, code: CODE, endpoint: first.endpoint, name: "Tablet" }, { "X-Test-Block": "1" });
         assert.equal(blocked.status, 418, route);
       }
@@ -244,6 +245,22 @@ for (const variant of VARIANTS) {
       assert.equal((await post(instance, "test", body, { "Sec-Fetch-Site": "cross-site", Origin: "https://evil.example" })).status, 403);
       assert.equal((await post(instance, "test", body, { "Sec-Fetch-Site": "same-site" })).status, 403);
       assert.equal((await post(instance, "test", body, { Origin: "https://evil.example" })).status, 403);
+    });
+
+    await t.test("the messages of a device are for its own page only", async () => {
+      const fromPage = { "Sec-Fetch-Site": "same-origin", Origin: `http://127.0.0.1:${instance.port}` };
+      const body = { endpoint: first.endpoint, auth: first.keys.auth };
+      const own = await post(instance, "messages", body, fromPage);
+      assert.equal(own.status, 200);
+      assert.deepEqual(own.json(), { ok: true, messages: [] });
+      assert.equal(own.headers["cache-control"], "no-store");
+      const stranger = await post(instance, "messages", { ...body, endpoint: createSubscription().endpoint }, fromPage);
+      assert.equal(stranger.status, 404);
+      assert.deepEqual(stranger.json(), { error: "device is not registered", reason: "not-registered" });
+      assert.equal((await post(instance, "messages", "[]", fromPage)).status, 400);
+      assert.equal((await post(instance, "messages", JSON.stringify(body), { "Content-Type": "text/plain" })).status, 415);
+      assert.equal((await post(instance, "messages", body, { "Sec-Fetch-Site": "cross-site", Origin: "https://evil.example" })).status, 403);
+      assert.equal((await post(instance, "messages", body, { Origin: "https://evil.example" })).status, 403);
     });
 
     await t.test("answers oversized and malformed bodies without dropping the connection", async () => {
@@ -809,4 +826,68 @@ test("real Node-RED: a push service that the config node names is accepted, any 
   // The switch of older versions opens nothing any more, and the log says so.
   assert.match(output, /\[warn\] .*push services: only the ones named in the config node are allowed now/);
   assert.doesNotMatch(output, /\[error\]/);
+});
+
+test("real Node-RED: the last messages of each device survive a deploy, until the config node wants none", { skip, timeout: 120_000 }, async (t) => {
+  const certificate = createCertificate();
+  t.after(() => certificate.remove());
+  const pushService = await startPushService(certificate);
+  t.after(() => pushService.stop());
+  // No "historySize", as in a config node of an older version.
+  const instance = await startNodeRed({ redJs, config: { pushServices: pushService.host }, env: { NODE_EXTRA_CA_CERTS: certificate.certFile } });
+  t.after(() => instance.stop());
+  const historyFile = instance.storePath.replace(/\.json$/, ".messages.json");
+  const deployWith = (historySize) => instance.deploy((nodes) => nodes.map((node) => (node.id === "cfg1" ? { ...node, historySize } : node)));
+
+  const devices = { Tablet: pushService.subscribe(), Phone: pushService.subscribe() };
+  for (const [name, { endpoint, keys }] of Object.entries(devices)) {
+    assert.equal((await post(instance, "subscribe", { subscription: { endpoint, keys }, name })).status, 201);
+  }
+  const messagesOf = async (name) => (await post(instance, "messages", { endpoint: devices[name].endpoint, auth: devices[name].keys.auth })).json().messages;
+  /** Waits until the page answers again after a deploy with as many messages as expected. */
+  const titlesBecome = async (name, expected) => {
+    const until = Date.now() + 10_000;
+    for (;;) {
+      const titles = (await messagesOf(name).catch(() => undefined))?.map(({ title }) => title);
+      if (Date.now() > until || JSON.stringify(titles) === JSON.stringify(expected)) {
+        assert.deepEqual(titles, expected);
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  };
+
+  const send = async (names, heading) => {
+    const { sent } = (await flow(instance, "send-sourced", { devices: names, heading, url: "/dashboard" })).json();
+    assert.equal(sent, names.length);
+  };
+  await send(["Tablet", "Phone"], "Doorbell");
+  await send(["Tablet"], "Laundry");
+  await send(["Tablet"], "Water");
+  const [newest] = await messagesOf("Tablet");
+  assert.deepEqual({ title: newest.title, body: newest.body, url: newest.url }, { title: "Water", body: "Sent by the test flow", url: "/dashboard" });
+  assert.ok(Math.abs(Date.parse(newest.at) - Date.now()) < 60_000);
+  await titlesBecome("Tablet", ["Water", "Laundry", "Doorbell"]);
+  await titlesBecome("Phone", ["Doorbell"]);
+
+  // The node that takes over reads what the one before has written when it closed.
+  await deployWith("2");
+  await titlesBecome("Tablet", ["Water", "Laundry"]);
+  await titlesBecome("Phone", ["Doorbell"]);
+  assert.equal(fs.statSync(historyFile).mode & 0o777, 0o600);
+  const text = fs.readFileSync(historyFile, "utf8");
+  for (const { endpoint, keys } of Object.values(devices)) {
+    assert.equal(text.includes(new URL(endpoint).pathname), false);
+    assert.equal(text.includes(keys.auth), false);
+  }
+
+  assert.match((await instance.request({ path: "/push/" })).text, /"history":true/);
+  await deployWith("0");
+  await titlesBecome("Tablet", []);
+  assert.match((await instance.request({ path: "/push/" })).text, /"history":false/);
+  assert.equal(fs.existsSync(historyFile), false);
+  await send(["Tablet"], "Unseen");
+  assert.deepEqual(await messagesOf("Tablet"), []);
+  assert.doesNotMatch(instance.output(), /\[error\]|message history/);
+  assert.equal(instance.output().includes("Doorbell"), false);
 });

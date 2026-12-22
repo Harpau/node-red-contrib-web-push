@@ -6,6 +6,7 @@
       "privateKey": "Private key",
       "generate": "Generate VAPID keys",
       "maxSubscriptions": "Max. subscriptions",
+      "historySize": "History",
       "clickUrl": "Click URL",
       "pushServices": "Push services",
       "devices": "Devices"
@@ -17,11 +18,13 @@
       "subject": "Contact for the push services: your own <code>mailto:</code> address or an <code>https:</code> URL of yours.",
       "keys": "Generate the keys once, then deploy. Subscribed devices are bound to this key pair, so keep it when you restore or move Node-RED.",
       "maxSubscriptions": "New devices are refused once this many are subscribed. Blocked devices count as well.",
+      "historySize": "How many of its last messages the subscription page shows to a device, up to 100. For that their texts are kept in a file of Node-RED. 0: no list, and nothing is kept.",
       "clickUrl": "Opened by a tap on a notification when the send node names no click URL. A path such as <code>/dashboard</code> is enough. Empty: the subscription page.",
       "pushServices": "Only for a push service of your own: its host name, several separated by commas. The push services of the known browsers are always allowed, every other host stays blocked.",
       "devices": "What you do in this list takes effect at once, without a deploy, also when you cancel this dialog."
     },
     "invalid": {
+      "historySize": "History: a whole number from 0 to 100",
       "clickUrl": "Click URL: an address with http:// or https://, or a path such as /dashboard",
       "pushServices": "Push services: only host names such as push.example.com, separated by commas"
     },

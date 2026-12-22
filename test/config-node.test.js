@@ -160,6 +160,7 @@ test("a node saved before a field existed works without it", () => {
   assert.deepEqual(node.warnings, []);
   assert.equal(node.clickUrl, undefined);
   assert.deepEqual(node.pushServices, []);
+  assert.equal(node.messageHistory.size, 20);
   // Nor does the switch of older versions leave a trace, as long as it was off.
   assert.deepEqual(setupDevices({ configOverrides: { allowAnyEndpoint: false } }).node.warnings, []);
 });
@@ -575,4 +576,105 @@ test("a closing config node writes the delivery times and leaves the list", asyn
   assert.equal((await listDevices(RED)).statusCode, 404);
   assert.equal((await act(RED, id, "remove")).statusCode, 404);
   assert.equal(storedDevices(storeFile).length, 1);
+});
+
+const historyFile = (storeFile) => storeFile.replace(/\.json$/, ".messages.json");
+const close = (node) => new Promise((resolve) => node.handlers.get("close")(resolve));
+
+test("a test notification is kept for the device it went to, once it was accepted", async () => {
+  let answer = () => ({ statusCode: 201 });
+  const { RED, node, storeFile } = setupDevices({
+    configOverrides: { clickUrl: "/dashboard" },
+    now: () => new Date(2026, 11, 20, 14, 32, 5),
+    sendPush: async () => answer(),
+  });
+  const [tablet, phone] = [createSubscription(), createSubscription()];
+  const [tabletId, phoneId] = await addDevices(node, tablet, phone);
+  await act(RED, tabletId, "test");
+  answer = () => { throw Object.assign(new Error("no"), { statusCode: 403 }); };
+  await act(RED, phoneId, "test");
+
+  const [kept, ...more] = await node.messageHistory.list(tablet);
+  assert.deepEqual(more, []);
+  assert.deepEqual(kept, { id: kept.id, at: new Date(2026, 11, 20, 14, 32, 5).toISOString(), title: "Node-RED", body: "Test notification (20 Dec 14:32:05)", url: "/dashboard" });
+  assert.deepEqual(await node.messageHistory.list(phone), []);
+
+  // The node that takes over finds it in its file.
+  assert.equal(fs.existsSync(historyFile(storeFile)), false);
+  await close(node);
+  assert.equal(JSON.parse(fs.readFileSync(historyFile(storeFile), "utf8")).messages.length, 1);
+});
+
+test("a device that is removed or comes with new keys has no messages any more", async () => {
+  const { RED, node } = setupDevices({ sendPush: async () => ({ statusCode: 201 }) });
+  const [tablet, phone] = [createSubscription(), createSubscription()];
+  const [tabletId, phoneId] = await addDevices(node, tablet, phone);
+  await act(RED, tabletId, "test");
+  await act(RED, phoneId, "test");
+  assert.equal(node.messageHistory.messages.length, 2);
+
+  await act(RED, tabletId, "remove");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(await node.messageHistory.list(tablet), []);
+  assert.equal((await node.messageHistory.list(phone)).length, 1);
+
+  // The keys belong to the browser. Whoever comes with others, but the same
+  // address, is not shown what was sent to the ones before.
+  const renewed = { endpoint: phone.endpoint, keys: createSubscription().keys };
+  await node.store.upsertEntry(renewed);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(await node.messageHistory.list(renewed), []);
+  assert.equal(node.messageHistory.messages.length, 0);
+});
+
+test("the history can be made shorter or switched off", async () => {
+  const sendPush = async () => ({ statusCode: 201 });
+  const { RED, node, storeFile } = setupDevices({ configOverrides: { historySize: "2" }, sendPush });
+  const tablet = createSubscription();
+  const [id] = await addDevices(node, tablet);
+  for (let count = 0; count < 3; count += 1) {
+    await act(RED, id, "test");
+  }
+  assert.equal((await node.messageHistory.list(tablet)).length, 2);
+
+  // What an earlier start has left on the disk goes as well.
+  const userDir = path.dirname(path.dirname(storeFile));
+  await close(node);
+  assert.equal(fs.existsSync(historyFile(storeFile)), true);
+  const { RED: again, registeredTypes } = createFakeRed({ settings: { userDir } });
+  registerConfigNode(again, { sendPush });
+  const off = new (registeredTypes.get("web-push config"))({ id: "cfg", subject: "mailto:admin@example.invalid", historySize: "0" });
+  await close(off);
+  assert.equal(fs.existsSync(historyFile(storeFile)), false);
+  assert.equal(storedDevices(storeFile).length, 1);
+
+  const silent = setupDevices({ configOverrides: { historySize: 0 }, sendPush });
+  const [silentId] = await addDevices(silent.node, tablet);
+  assert.equal((await act(silent.RED, silentId, "test")).body.ok, true);
+  assert.deepEqual(await silent.node.messageHistory.list(tablet), []);
+  await close(silent.node);
+  assert.equal(fs.existsSync(historyFile(silent.storeFile)), false);
+
+  // A value the editor would have marked as wrong counts as not set.
+  assert.equal(setupDevices({ configOverrides: { historySize: "many" } }).node.messageHistory.size, 20);
+});
+
+test("a message counts as sent, whether it can be kept or not", async () => {
+  const { RED, node, storeFile } = setupDevices({ sendPush: async () => ({ statusCode: 201 }) });
+  // A folder in the place of the file: it can be neither read nor written.
+  fs.mkdirSync(historyFile(storeFile), { recursive: true });
+  const [id] = await addDevices(node, createSubscription());
+  assert.equal((await act(RED, id, "test")).body.ok, true);
+  assert.equal(node.warnings.length, 1);
+  assert.match(node.warnings[0], /^message history could not be read, it starts empty: EISDIR: /);
+  await close(node);
+  assert.match(node.warnings[1], /^message history could not be written: E[A-Z]+: /);
+
+  // Without the entry of the device there is nobody to keep it for.
+  const { node: other } = setupDevices();
+  const message = other.messageHistory.begin({ title: "Lost" }, new Date());
+  await other.keepMessage(message, "https://fcm.googleapis.com/fcm/send/unknown");
+  other.store.get = async () => { throw new Error("store cannot be read"); };
+  await other.keepMessage(message, "https://fcm.googleapis.com/fcm/send/unknown");
+  assert.deepEqual(other.messageHistory.messages, []);
 });
