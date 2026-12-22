@@ -298,6 +298,42 @@ module.exports = function registerWebPushSubscribeNode(RED, dependencies = {}) {
     const sendNotRegistered = (res) => sendJsonError(res, 404, "device is not registered", { reason: "not-registered" });
     const sendBlocked = (res) => sendJsonError(res, 403, "device is blocked", { reason: "blocked" });
 
+    /**
+     * A handler for what a device does with its own messages.
+     * `task(device, body)` gets what the history knows the device by, and
+     * returns what the answer carries.
+     */
+    const aboutOwnMessages = (failure, task) => async (req, res) => {
+      if (refuseForeignPost(req, res)) {
+        return;
+      }
+      try {
+        const body = await readJsonBody(req);
+        const entry = await entryOf(body);
+        if (!entry) {
+          sendNotRegistered(res);
+          return;
+        }
+        if (entry.blocked === true) {
+          sendBlocked(res);
+          return;
+        }
+        // The endpoint is also known to the push service, which must not
+        // read the messages. So they are looked up by what the device
+        // brings, a secret that it shares with this side only.
+        const answer = await task({ keys: { auth: body.auth } }, body);
+        res.set({ "Cache-Control": "no-store" });
+        res.json({ ok: true, ...answer });
+      } catch (error) {
+        if (error.statusCode) {
+          sendJsonError(res, error.statusCode, error.message);
+        } else {
+          reportStoreError(error);
+          sendJsonError(res, 500, failure);
+        }
+      }
+    };
+
     const handlers = {
       index(req, res) {
         // Express matches "/path" and "/path/" alike (non-strict routing).
@@ -481,35 +517,15 @@ module.exports = function registerWebPushSubscribeNode(RED, dependencies = {}) {
         }
       },
       // The page of a subscribed device shows the last messages it was sent.
-      async messages(req, res) {
-        if (refuseForeignPost(req, res)) {
-          return;
+      messages: aboutOwnMessages("messages could not be read", async (device) => ({ messages: await history.list(device) })),
+      // A message that was read can leave the list of the device. The answer is
+      // the same where the device does not have it, so a wrong secret learns nothing.
+      deleteMessage: aboutOwnMessages("message could not be deleted", async (device, { id }) => {
+        if (typeof id !== "string" || id === "") {
+          throw Object.assign(new Error("id is missing"), { statusCode: 400 });
         }
-        try {
-          const body = await readJsonBody(req);
-          const entry = await entryOf(body);
-          if (!entry) {
-            sendNotRegistered(res);
-            return;
-          }
-          if (entry.blocked === true) {
-            sendBlocked(res);
-            return;
-          }
-          // The endpoint is also known to the push service, which must not
-          // read the messages. So they are looked up by what the device
-          // brings, a secret that it shares with this side only.
-          res.set({ "Cache-Control": "no-store" });
-          res.json({ ok: true, messages: await history.list({ keys: { auth: body.auth } }) });
-        } catch (error) {
-          if (error.statusCode) {
-            sendJsonError(res, error.statusCode, error.message);
-          } else {
-            reportStoreError(error);
-            sendJsonError(res, 500, "messages could not be read");
-          }
-        }
-      },
+        await history.remove(device, id);
+      }),
       // The page of a subscribed device asks for a notification to itself,
       // to show that the way to this device works.
       async test(req, res) {
@@ -579,6 +595,7 @@ module.exports = function registerWebPushSubscribeNode(RED, dependencies = {}) {
       { method: "post", path: `${base}/unsubscribe`, handler: handlers.unsubscribe },
       { method: "post", path: `${base}/rename`, handler: handlers.rename },
       { method: "post", path: `${base}/messages`, handler: handlers.messages },
+      { method: "post", path: `${base}/delete-message`, handler: handlers.deleteMessage },
       { method: "post", path: `${base}/test`, handler: handlers.test },
     ];
     const ownHandlers = routes.map((route) => route.handler);

@@ -21,6 +21,10 @@ function createElement(hidden = false, gesture = {}) {
     placeholder: "",
     focused: false,
     children: [],
+    attributes: {},
+    setAttribute(name, value) {
+      this.attributes[name] = value;
+    },
     append(...children) {
       this.children.push(...children);
     },
@@ -46,6 +50,10 @@ function createElement(hidden = false, gesture = {}) {
     async type(text) {
       this.value = text;
       await listeners.get("input")?.({ type: "input" });
+    },
+    /** The keyboard moves on to another element. */
+    async blur() {
+      await listeners.get("blur")?.({ type: "blur" });
     },
     /** Presses a key in the field. */
     async press(key) {
@@ -234,9 +242,17 @@ async function openPage({
         const [box] = item.children;
         const [head, body] = box.children;
         const [title, time] = head.children;
-        return { title: title.textContent, body: body?.textContent, time: time.textContent, href: box.href, isNew: box.className === "message new" };
+        return { title: title.textContent, body: body?.textContent, time: time.textContent, href: box.href, isNew: item.className === "message new" };
       })]);
     },
+    /** What belongs to deleting the message with this title: `button` and `failed`, the text about a failure. */
+    deletion(title) {
+      const items = element("message-list").children.filter((child) => child.tag === "ul").flatMap((list) => list.children);
+      const [, button, failed] = items.find((item) => item.children[0].children[0].children[0].textContent === title).children;
+      return { button, failed };
+    },
+    /** A finger comes down on an element, or on the page itself. */
+    touch: (target = document) => documentListeners.get("pointerdown")({ target }),
     /** What surrounds the list: its note, the sentence about the page, and the settings with their heading. */
     frame: () => ({
       note: element("messages-note").textContent,

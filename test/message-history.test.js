@@ -215,6 +215,39 @@ test("a file that cannot be written is reported once per cause and tried again",
   assert.deepEqual(warnings, [warnings[0], warnings[0]]);
 });
 
+test("a device takes a message out of its own list only", async () => {
+  const { history, send, titles, file } = setup();
+  const [phone, tablet] = [createSubscription(), createSubscription()];
+  await send([phone, tablet], "One", "Two");
+  await send([phone], "Three");
+  await history.save();
+  const [three, two] = await history.list(phone);
+
+  await history.remove(phone, two.id);
+  assert.deepEqual(await titles(phone), ["Three", "One"]);
+  assert.deepEqual(await titles(tablet), ["Two", "One"]);
+  // The last device that had it takes the text along, also in the file.
+  await history.remove(phone, three.id);
+  await history.save();
+  assert.deepEqual(file().messages.map(({ title, devices }) => [title, devices.length]), [["One", 2], ["Two", 1]]);
+
+  // What the device does not have (any more), and who is no device: nothing changes, nothing is written.
+  for (const [device, id] of [[phone, two.id], [phone, "unknown"], [phone, undefined], [createSubscription(), two.id], [{}, two.id], [undefined, two.id]]) {
+    await history.remove(device, id);
+    assert.equal(history.unsaved, false);
+  }
+  assert.deepEqual(await titles(tablet), ["Two", "One"]);
+  // The place that became free is for a new message, not for one that had fallen out.
+  await send([phone], "Four");
+  assert.deepEqual(await titles(phone), ["Four", "One"]);
+
+  // Also right after a start, when the file has not been read yet.
+  await history.close();
+  const after = setup({ filePath: history.filePath });
+  await after.history.remove(tablet, two.id);
+  assert.deepEqual(await after.titles(tablet), ["One"]);
+});
+
 test("the messages of devices that are gone are forgotten", async () => {
   const { history, send, titles, file } = setup();
   const [phone, tablet] = [createSubscription(), createSubscription()];

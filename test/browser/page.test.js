@@ -156,7 +156,7 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
     await tablet.visit();
     await eventually(tablet.messages, [[en.newMessages, ["Node-RED"]], [en.today, [APP_TITLE]]]);
     assert.equal(await tablet.page.innerText(".message.new .message-body"), "Sent by the test flow");
-    await tablet.page.click(".message.new");
+    await tablet.page.click(".message.new a");
     await tablet.page.waitForURL(`${origin}/dashboard`);
 
     await tablet.visit();
@@ -170,6 +170,33 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
       body: JSON.stringify({ endpoint, auth: tablet.subscriptions[1].keys.auth }),
     });
     assert.deepEqual(answer.json(), { ok: true, messages: [] });
+  });
+
+  await t.test("a message is deleted with two taps on the same place, and nothing of the page moves", async () => {
+    const first = tablet.page.locator(".message", { hasText: "Sent by the test flow" });
+    const button = first.locator("button");
+    const [card, cross] = [await first.boundingBox(), await button.boundingBox()];
+    // Large enough for a finger, inside the message and beside its text.
+    assert.ok(cross.width >= 44 && cross.height >= 44, JSON.stringify(cross));
+    assert.ok(cross.x >= card.x && cross.x + cross.width <= card.x + card.width + 0.5);
+    const time = await first.locator("time").boundingBox();
+    assert.ok(time.x + time.width <= cross.x + 0.5, "the time and the button do not overlap");
+    assert.equal(await button.getAttribute("aria-label"), en.deleteMessage);
+
+    const [x, y] = [cross.x + cross.width / 2, cross.y + cross.height / 2];
+    await tablet.page.mouse.click(x, y);
+    assert.equal(await button.innerText(), en.deleteNow);
+    assert.deepEqual(await first.boundingBox(), card);
+    // A tap elsewhere is a "no".
+    await tablet.page.click("h1");
+    assert.equal(await button.getAttribute("aria-label"), en.deleteMessage);
+
+    await tablet.page.mouse.click(x, y);
+    await tablet.page.mouse.click(x, y);
+    await eventually(tablet.messages, [[en.today, [APP_TITLE]]]);
+    assert.equal(new URL(tablet.page.url()).pathname, "/push/");
+    await tablet.visit();
+    await eventually(tablet.messages, [[en.today, [APP_TITLE]]]);
   });
 
   await t.test("an open page shows a message that arrives in the meantime", async () => {

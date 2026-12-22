@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.11.0 (2026-12-22)
+
+Single messages can be deleted from the list on the page.
+
+### Added
+
+- Every message in the list has a **×**. The first tap turns it into a
+  **Delete** button at the same place, the second tap deletes the message. A
+  tap anywhere else keeps it. The message leaves the list of this device only:
+  other devices that got it keep it.
+- The page has a new route, `POST <path>/delete-message`.
+
+### Updating
+
+- Behind a reverse proxy that lets only single paths of the page through, the
+  new route has to be added.
+
 ## 0.10.0 (2026-12-22)
 
 The page shows a device its last messages, also the ones that were gone from

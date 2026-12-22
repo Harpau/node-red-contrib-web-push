@@ -112,7 +112,7 @@ for (const variant of VARIANTS) {
         assert.equal(res.headers["x-test-middleware"], "applied", route);
         assert.equal((await instance.request({ path: route, headers: { "X-Test-Block": "1" } })).status, 418, route);
       }
-      for (const route of ["subscribe", "unsubscribe", "rename", "messages", "test"]) {
+      for (const route of ["subscribe", "unsubscribe", "rename", "messages", "delete-message", "test"]) {
         const blocked = await post(instance, route, { subscription: first, code: CODE, endpoint: first.endpoint, name: "Tablet" }, { "X-Test-Block": "1" });
         assert.equal(blocked.status, 418, route);
       }
@@ -870,9 +870,18 @@ test("real Node-RED: the last messages of each device survive a deploy, until th
   await titlesBecome("Tablet", ["Water", "Laundry", "Doorbell"]);
   await titlesBecome("Phone", ["Doorbell"]);
 
+  // One device deletes a message, the others keep theirs.
+  const { id } = (await messagesOf("Tablet")).at(-1);
+  const deleted = await post(instance, "delete-message", { endpoint: devices.Tablet.endpoint, auth: devices.Tablet.keys.auth, id });
+  assert.equal(deleted.status, 200);
+  assert.deepEqual(deleted.json(), { ok: true });
+  await titlesBecome("Tablet", ["Water", "Laundry"]);
+  await titlesBecome("Phone", ["Doorbell"]);
+  await send(["Tablet"], "Dryer");
+
   // The node that takes over reads what the one before has written when it closed.
   await deployWith("2");
-  await titlesBecome("Tablet", ["Water", "Laundry"]);
+  await titlesBecome("Tablet", ["Dryer", "Water"]);
   await titlesBecome("Phone", ["Doorbell"]);
   assert.equal(fs.statSync(historyFile).mode & 0o777, 0o600);
   const text = fs.readFileSync(historyFile, "utf8");

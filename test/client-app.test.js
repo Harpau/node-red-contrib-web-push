@@ -1213,3 +1213,138 @@ test("days and times are written the way the device does, in the language of the
     assert.ok(heading.startsWith(new Date(at).toLocaleDateString(locale, { weekday: "long" })), heading);
   }
 });
+
+const CROSS = { className: "delete", text: "\u00d7", label: texts.deleteMessage };
+const QUESTION = { className: "delete asking", text: texts.deleteNow, label: texts.deleteNow };
+const shown = ({ button }) => ({ className: button.className, text: button.textContent, label: button.attributes["aria-label"] });
+const titlesOf = (app) => app.messages().flatMap(([, group]) => group.map(({ title }) => title));
+
+test("a message is deleted with a second tap on its button", async () => {
+  const { app, server, subscription } = await openList({ messages: [message("c"), message("b"), message("a")] });
+  const { button, failed } = app.deletion("Title b");
+  assert.equal(button.type, "button");
+  assert.deepEqual(shown({ button }), CROSS);
+  assert.equal(failed.hidden, true);
+
+  // The first tap only asks: what is deleted does not come back.
+  await button.click();
+  assert.deepEqual(shown({ button }), QUESTION);
+  assert.deepEqual(paths(app), ["subscribe", "messages"]);
+  // The finger of the second tap comes down on the button itself.
+  app.touch(button);
+  await button.click();
+  assert.deepEqual(app.state.requests.at(-1), {
+    path: "delete-message",
+    body: { endpoint: subscription.endpoint, auth: subscription.toJSON().keys.auth, id: "b" },
+    headers: { "Content-Type": "application/json" },
+  });
+  // Gone at once, without another request for the list.
+  assert.deepEqual(titlesOf(app), ["Title c", "Title a"]);
+  assert.deepEqual(paths(app), ["subscribe", "messages", "delete-message"]);
+
+  // The next one starts with the question again.
+  server.messages = [message("c"), message("a")];
+  await app.deletion("Title c").button.click();
+  assert.deepEqual(titlesOf(app), ["Title c", "Title a"]);
+  await app.deletion("Title c").button.click();
+  await app.deletion("Title a").button.click();
+  await app.deletion("Title a").button.click();
+  assert.deepEqual(app.messages(), []);
+  assert.equal(app.frame().note, texts.noMessages);
+});
+
+test("only one message asks at a time, and anything else takes the question back", async () => {
+  const { app } = await openList({ messages: [message("b"), message("a")] });
+  const [first, second] = ["Title b", "Title a"].map((title) => app.deletion(title));
+  await first.button.click();
+  // Straight to the next one, as a screen reader does without a touch on the page.
+  await second.button.click();
+  assert.deepEqual([shown(first), shown(second)], [CROSS, QUESTION]);
+  app.touch();
+  assert.deepEqual(shown(second), CROSS);
+  app.touch();
+  await first.button.click();
+  await second.button.blur();
+  assert.deepEqual(shown(first), QUESTION);
+  await first.button.blur();
+  assert.deepEqual(shown(first), CROSS);
+  assert.deepEqual(paths(app), ["subscribe", "messages"]);
+});
+
+test("a message that could not be deleted stays and says so", async () => {
+  const failures = [
+    () => { throw new TypeError("Failed to fetch"); },
+    () => [500, { error: "message could not be deleted" }],
+    () => [404, { error: "device is not registered", reason: "not-registered" }],
+    // A login page in place of the server.
+    () => [200, null],
+  ];
+  const { app } = await openList({
+    messages: [message("b"), message("a")],
+    respond: (path) => (path === "delete-message" ? (failures.shift() || (() => [200, { ok: true }]))() : refresh()),
+  });
+  const { button, failed } = app.deletion("Title b");
+  assert.equal(failed.textContent, texts.deleteFailed);
+  while (failures.length > 0) {
+    await button.click();
+    await button.click();
+    assert.equal(failed.hidden, false);
+    assert.deepEqual(shown({ button }), CROSS);
+    assert.deepEqual(titlesOf(app), ["Title b", "Title a"]);
+  }
+  assert.equal(app.deletion("Title a").failed.hidden, true);
+  assert.equal(app.view().hint, "");
+  await button.click();
+  const again = button.click();
+  // The old answer does not stand there while the new one is under way.
+  assert.equal(failed.hidden, true);
+  await again;
+  assert.deepEqual(titlesOf(app), ["Title a"]);
+});
+
+test("a blocked device learns of it when it deletes a message", async () => {
+  const { app } = await openList({ messages: [message("a")], respond: (path) => (path === "delete-message" ? blocked() : refresh()) });
+  const { button } = app.deletion("Title a");
+  await button.click();
+  await button.click();
+  assert.deepEqual(app.view(), { status: texts.blocked, hint: "", ...NOTHING_OFFERED });
+  assert.equal(app.messages(), null);
+});
+
+test("a deleted message does not come back with an answer that was under way", async () => {
+  const { app, server } = await openList({ messages: [message("b"), message("a")] });
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  server.answer = () => held;
+  await app.tick();
+  const { button } = app.deletion("Title b");
+  await button.click();
+  await button.click();
+  release([200, { ok: true, messages: [message("b"), message("a")] }]);
+  await app.settle();
+  assert.deepEqual(titlesOf(app), ["Title a"]);
+
+  // Nor does it count as new, or keep the others from being new.
+  server.answer = undefined;
+  server.messages = [message("c"), message("a")];
+  await app.tick();
+  assert.deepEqual(app.messages().map(([heading, group]) => [heading, group.map(({ title }) => title)]), [[texts.newMessages, ["Title c"]], ["Gestern", ["Title a"]]]);
+});
+
+test("a message is deleted once, however often its button is tapped", async () => {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const { app } = await openList({ messages: [message("a")], respond: (path) => (path === "delete-message" ? held : refresh()) });
+  const { button } = app.deletion("Title a");
+  await button.click();
+  const first = button.click();
+  await app.settle();
+  // Neither another tap nor the focus that moves on changes anything meanwhile.
+  await button.click();
+  await button.blur();
+  assert.deepEqual(shown({ button }), QUESTION);
+  assert.equal(paths(app).filter((path) => path === "delete-message").length, 1);
+  release([200, { ok: true }]);
+  await first;
+  assert.deepEqual(app.messages(), []);
+});

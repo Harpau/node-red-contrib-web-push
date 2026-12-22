@@ -30,6 +30,7 @@ const ROUTES = [
   ["POST", "/push/subscribe"],
   ["POST", "/push/unsubscribe"],
   ["POST", "/push/messages"],
+  ["POST", "/push/delete-message"],
   ["POST", "/push/rename"],
   ["POST", "/push/test"],
 ];
@@ -1029,6 +1030,7 @@ test("the routes for the name, the test and the messages only take JSON that the
     ["rename", { endpoint: subscription.endpoint, name: "Other" }],
     ["test", { endpoint: subscription.endpoint }],
     ["messages", { endpoint: subscription.endpoint, auth: subscription.keys.auth }],
+    ["delete-message", { endpoint: subscription.endpoint, auth: subscription.keys.auth, id: "a" }],
   ];
   for (const [route, body] of requests) {
     assert.equal((await post(RED, route, body, { "content-type": "text/plain" })).statusCode, 415, route);
@@ -1065,6 +1067,9 @@ test("a store that fails during a rename, a test or the list of messages is repo
   const messages = await post(RED, "messages", { endpoint: subscription.endpoint, auth: subscription.keys.auth });
   assert.equal(messages.statusCode, 500);
   assert.deepEqual(messages.body, { error: "messages could not be read" });
+  const deleted = await post(RED, "delete-message", { endpoint: subscription.endpoint, auth: subscription.keys.auth, id: "a" });
+  assert.equal(deleted.statusCode, 500);
+  assert.deepEqual(deleted.body, { error: "message could not be deleted" });
   assert.deepEqual(node.statusCalls.at(-1), { fill: "red", shape: "ring", text: "store error" });
   // Once per cause, as for the other routes.
   assert.deepEqual(node.errors, ["subscription store: EACCES: permission denied, open '/data/web-push/cfg-1.json'"]);
@@ -1352,4 +1357,61 @@ test("the page has a list of messages only where they are kept", async () => {
   const subscription = createSubscription();
   await post(RED, "subscribe", { subscription, name: "Tablet" });
   assert.deepEqual((await post(RED, "messages", { endpoint: subscription.endpoint, auth: subscription.keys.auth })).body, { ok: true, messages: [] });
+});
+
+test("a device deletes single messages from its own list", async () => {
+  const { RED, node, configNode } = setup();
+  const [tablet, phone] = [createSubscription(), createSubscription()];
+  await post(RED, "subscribe", { subscription: tablet, name: "Tablet" });
+  await post(RED, "subscribe", { subscription: phone, name: "Phone" });
+  const events = node.sent.length;
+  for (const title of ["One", "Two"]) {
+    const message = configNode.messageHistory.begin({ title }, new Date());
+    await configNode.keepMessage(message, tablet.endpoint);
+    await configNode.keepMessage(message, phone.endpoint);
+  }
+  const listOf = async ({ endpoint, keys }) => (await post(RED, "messages", { endpoint, auth: keys.auth })).body.messages;
+  const remove = ({ endpoint, keys }, id, auth = keys.auth) => post(RED, "delete-message", { endpoint, auth, id });
+  const titlesOf = async (device) => (await listOf(device)).map(({ title }) => title);
+  const [two, one] = await listOf(tablet);
+
+  const deleted = await remove(tablet, two.id);
+  assert.equal(deleted.statusCode, 200);
+  assert.deepEqual(deleted.body, { ok: true });
+  assert.deepEqual(await titlesOf(tablet), ["One"]);
+  assert.deepEqual(await titlesOf(phone), ["Two", "One"]);
+  // A second tap, or an answer that got lost: the message is gone, and that is what was asked for.
+  assert.deepEqual((await remove(tablet, two.id)).body, { ok: true });
+
+  // The endpoint alone does nothing, and the answer does not say so.
+  for (const auth of [phone.keys.p256dh, "", null, 5]) {
+    assert.deepEqual((await remove(phone, two.id, auth)).body, { ok: true }, String(auth));
+  }
+  assert.deepEqual(await titlesOf(phone), ["Two", "One"]);
+
+  for (const id of [undefined, null, "", 5, { id: one.id }]) {
+    const res = await remove(tablet, id);
+    assert.equal(res.statusCode, 400, String(id));
+    assert.deepEqual(res.body, { error: "id is missing" });
+  }
+  assert.equal((await remove({ ...tablet, endpoint: "" }, one.id)).statusCode, 400);
+  const unknown = await remove(createSubscription(), one.id);
+  assert.equal(unknown.statusCode, 404);
+  assert.equal(unknown.body.reason, "not-registered");
+  await configNode.store.setBlocked([node.sent[0].payload.id], true);
+  const blocked = await remove(tablet, one.id);
+  assert.equal(blocked.statusCode, 403);
+  assert.equal(blocked.body.reason, "blocked");
+  await configNode.store.setBlocked([node.sent[0].payload.id], false);
+  assert.deepEqual(await titlesOf(tablet), ["One"]);
+
+  // It is no change of the device: no flow hears of it.
+  assert.equal(node.sent.length, events);
+  assert.deepEqual([...node.errors, ...node.warnings, ...configNode.warnings], []);
+
+  // "Deleted" is said only once it is.
+  configNode.messageHistory.remove = async () => { throw new Error("broken"); };
+  const failed = await remove(tablet, one.id);
+  assert.equal(failed.statusCode, 500);
+  assert.deepEqual(failed.body, { error: "message could not be deleted" });
 });
