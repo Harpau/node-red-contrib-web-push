@@ -234,7 +234,9 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
     await tablet.page.click("h1");
     assert.equal(await button.getAttribute("aria-label"), en.deleteMessage);
 
+    // The message slides aside for a moment before the button lies open there.
     await tablet.page.mouse.click(x, y);
+    await eventually(() => tablet.page.evaluate((at) => document.elementFromPoint(...at).className, [x, y]), "delete asking");
     await tablet.page.mouse.click(x, y);
     await eventually(tablet.messages, [[en.today, [APP_TITLE]]]);
     assert.equal(new URL(tablet.page.url()).pathname, "/push/");
