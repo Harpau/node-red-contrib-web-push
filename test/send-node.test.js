@@ -57,7 +57,7 @@ function createConfigNode({ store = createMemoryStore(), problems = [], clickUrl
     clickUrl,
     deliveryOrder: new DeliveryOrder(),
     messageHistory: new MessageHistory({ size: 0 }),
-    badgeFor: async () => undefined,
+    listFor: async () => undefined,
     kept: [],
     async keepMessage(message, endpoint) {
       this.kept.push({ message, endpoint });
@@ -1184,10 +1184,10 @@ test("each device gets the number of its unread messages, asked right before eve
   const events = [];
   const nameOf = (endpoint) => devices.find((device) => device.endpoint === endpoint).name;
   const numbers = { Tablet: 3, Phone: 7 };
-  configNode.badgeFor = async (message, endpoint) => {
+  configNode.listFor = async (message, endpoint) => {
     events.push(`ask ${nameOf(endpoint)}`);
     numbers[nameOf(endpoint)] += 1;
-    return numbers[nameOf(endpoint)];
+    return { url: "https://nodered.example/push/", badge: numbers[nameOf(endpoint)] };
   };
   configNode.keepMessage = async (message, endpoint) => { events.push(`keep ${nameOf(endpoint)}`); };
   configNode.messageHistory.withdraw = (message, { endpoint }) => { events.push(`over ${nameOf(endpoint)}`); };
@@ -1197,6 +1197,7 @@ test("each device gets the number of its unread messages, asked right before eve
     sendPush: async ({ endpoint }, payload) => {
       const { app_badge: outside, notification } = JSON.parse(payload);
       assert.equal(outside, notification.app_badge);
+      assert.equal(notification.navigate, "https://nodered.example/push/");
       events.push(`send ${nameOf(endpoint)} ${outside}`);
       if (nameOf(endpoint) === "Phone" && failures > 0) {
         failures -= 1;

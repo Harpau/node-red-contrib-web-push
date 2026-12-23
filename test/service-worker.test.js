@@ -102,11 +102,17 @@ test("a tap focuses the open window of the target or opens it", async () => {
   };
 
   let focused = 0;
-  const open = start({ windows: [{ url: "https://nodered.example/other", focus() {} }, { url: target, focus() { focused += 1; } }] });
+  const told = [];
+  const open = start({ windows: [
+    { url: "https://nodered.example/other", focus() {}, postMessage() { told.push("other"); } },
+    { url: target, focus() { focused += 1; }, postMessage(data) { told.push(data); } },
+  ] });
   const event = click({ navigate: target });
   await open.dispatch("notificationclick", event);
   assert.equal(event.notification.closed, 1);
   assert.equal(focused, 1);
+  // The page may show the page of a message instead of its list.
+  assert.deepEqual(told, ["show-messages"]);
   assert.deepEqual(open.state.opened, []);
 
   const closed = start();
@@ -123,7 +129,7 @@ test("a tap completes a click target that is only a path", async () => {
 
   let focused = 0;
   const target = "https://nodered.example/dashboard?room=2";
-  const worker = start({ windows: [{ url: target, focus() { focused += 1; } }] });
+  const worker = start({ windows: [{ url: target, focus() { focused += 1; }, postMessage() {} }] });
   const other = start();
   for (const each of [worker, other]) {
     await each.push(message);

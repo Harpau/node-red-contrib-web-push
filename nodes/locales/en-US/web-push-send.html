@@ -17,11 +17,13 @@
     <dd>Title of the notification, unless <code>msg.payload.title</code> sets one. A notification
       without a title is not sent.</dd>
     <dt>Click URL <span class="property-type">string</span></dt>
-    <dd>What a tap on the notification opens, unless <code>msg.payload.url</code> names something
+    <dd>Where the message leads, unless <code>msg.payload.url</code> names something
       else: an address that the device can reach (<code>https://...</code>), or a path such as
       <code>/dashboard</code>. A path belongs to the host name under which the device opened the
-      subscription page. With an empty field the <b>Click URL</b> of the config node applies, and
-      without that one a tap opens the subscription page.</dd>
+      subscription page. With an empty field the <b>Click URL</b> of the config node applies. A tap
+      on the notification opens the list of messages on the subscription page first, from which the
+      message leads to its target. Without a list (<b>History</b> <code>0</code> in the config node)
+      it opens the target directly.</dd>
     <dt>Icon URL <span class="property-type">string</span></dt>
     <dd>Absolute address of a small picture that is shown next to the text, unless
       <code>msg.payload.icon</code> names another one. The device loads the picture itself, so it
@@ -65,7 +67,7 @@
     <dd>A string, a number or a boolean becomes the text of the notification. An object may set:
       <ul>
         <li><code>title</code>, <code>body</code>: title and text</li>
-        <li><code>url</code>: address or path that a tap opens, see <b>Click URL</b></li>
+        <li><code>url</code>: address or path that the message leads to, see <b>Click URL</b></li>
         <li><code>icon</code>, <code>image</code>: addresses of a small and of a large picture</li>
         <li><code>tag</code>: see <b>Tag</b></li>
         <li><code>badge</code>: number at the icon of the app, <code>0</code> removes it. Without it:

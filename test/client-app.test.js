@@ -150,7 +150,7 @@ test("the page follows the colour scheme of the device", () => {
   const colours = (rule) => Object.fromEntries([...rule.matchAll(/(--[a-z-]+): (#[0-9a-f]{3,6});/g)].map(([, name, value]) => [name, value]));
   const schemes = { light: colours(light), dark: colours(dark) };
   assert.deepEqual(Object.keys(schemes.dark), Object.keys(schemes.light));
-  assert.equal(Object.keys(schemes.light).length, 11);
+  assert.equal(Object.keys(schemes.light).length, 12);
   // Every colour the rules below use is one of these, each of them is used,
   // and no rule names a colour of its own, which would stay in both schemes.
   const rules = style.replace(/:root \{[^}]*\}/g, "");
@@ -180,7 +180,7 @@ test("the page follows the colour scheme of the device", () => {
     assert.ok(contrast(c["--muted"], c["--field"]) >= 4.5, `${scheme}: example in a field`);
     assert.ok(contrast(c["--text"], c["--card"]) >= 7, `${scheme}: text of a message`);
     assert.ok(contrast(c["--muted"], c["--card"]) >= 4.5, `${scheme}: time of a message`);
-    assert.ok(contrast(c["--quiet"], c["--card"]) >= 3, `${scheme}: mark of a new message`);
+    assert.ok(contrast(c["--quiet"], c["--card"]) >= 4.5, `${scheme}: mark of a new message, way back to the list`);
     assert.ok(contrast(c["--on"], c["--page"]) >= 3, `${scheme}: dot before the status`);
     assert.ok(contrast(c["--accent"], c["--page"]) >= 3, `${scheme}: button against the page`);
     assert.ok(contrast(c["--field-border"], c["--page"]) >= 3, `${scheme}: outline of a field`);
@@ -1592,4 +1592,217 @@ test("a page that has no list any more takes the last number off the icon once",
   // Where there never was a list, a number can only be the one of a flow.
   await visit(createStorage());
   assert.equal(badge.calls, 1);
+});
+
+const ORIGIN = "https://nodered.example";
+const onHomeScreen = { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X)", platform: "iPhone", standalone: true };
+
+/** The page that a frame has loaded, as the page script gets to see it. */
+function loadedPage({ colorScheme = "normal", meta } = {}) {
+  const listeners = [];
+  return {
+    documentElement: { colorScheme },
+    querySelector: (selector) => (selector === 'meta[name="color-scheme"]' && meta !== undefined ? { content: meta } : null),
+    addEventListener: (type, listener, capture) => listeners.push({ type, listener, capture }),
+    /** A click on something in the page, inside a link or not. */
+    click(link) {
+      const event = { target: { closest: (selector) => (selector === "a[href]" ? link ?? null : null) } };
+      listeners.filter(({ type, capture }) => type === "click" && capture === true).forEach(({ listener }) => listener(event));
+    },
+  };
+}
+
+/** The frame has loaded a page of this server, or with `document` null one that it does not show. */
+function load(frame, address, document = loadedPage()) {
+  frame.contentDocument = document;
+  frame.contentWindow = {
+    get location() {
+      if (document === null) {
+        throw new Error("another origin");
+      }
+      return { href: address };
+    },
+  };
+  frame.dispatch("load");
+  return document;
+}
+
+/** The app on the home screen with one message that has a target, and that message opened. */
+async function openTarget({ url = "/dashboard", ...options } = {}) {
+  const { app, server } = await openList({ navigator: onHomeScreen, messages: [message("a", { url }), message("b")], ...options });
+  const followed = await app.tap(app.deletion("Title a").card, { button: 0 });
+  return { app, server, followed };
+}
+
+test("in the app, the page of a message opens below a line that leads back to the list", async () => {
+  const { app, followed } = await openTarget();
+  assert.equal(followed, false);
+  const frame = app.viewer();
+  assert.equal(frame.src, `${ORIGIN}/dashboard`);
+  assert.equal(frame.title, "Title a");
+  assert.equal(app.element("viewer-back").focused, true);
+  assert.equal(app.element("viewer-browser").href, `${ORIGIN}/dashboard`);
+  load(frame, `${ORIGIN}/dashboard`);
+  assert.deepEqual(app.state.left, []);
+
+  // The list behind it is not loaded: nobody sees it, and the server would take the messages for seen.
+  const asked = app.state.requests.length;
+  await app.tick();
+  await app.leave();
+  await app.comeBack();
+  assert.equal(app.state.requests.length, asked);
+
+  await app.element("viewer-back").click();
+  await app.settle();
+  assert.equal(app.viewer(), null);
+  assert.equal(app.deletion("Title a").card.children[0].focused.preventScroll, true);
+  assert.deepEqual(paths(app).slice(asked), ["messages"]);
+  assert.equal(app.history.at, 0);
+
+  // Opened again, it is as before, and nothing has piled up in the history.
+  await app.tap(app.deletion("Title a").card, { button: 0 });
+  assert.equal(app.viewer().src, `${ORIGIN}/dashboard`);
+  assert.equal(app.history.length, 2);
+
+  const html = renderIndexHtml(page({ language: "de" }));
+  assert.match(html, /<section id="viewer" hidden>\s*<div class="viewer-bar">\s*<button id="viewer-back" type="button">‹ Nachrichten<\/button>\s*<a id="viewer-browser" href="">Im Browser öffnen<\/a>/);
+});
+
+test("one step back in the history leads from the page of a message to the list", async () => {
+  const { app } = await openTarget();
+  const asked = app.state.requests.length;
+  await app.history.go(-1);
+  await app.settle();
+  assert.equal(app.viewer(), null);
+  assert.deepEqual(paths(app).slice(asked), ["messages"]);
+  // Any other step finds the list and leaves it alone.
+  await app.history.go(1);
+  assert.equal(app.viewer(), null);
+  assert.equal(paths(app).length, asked + 1);
+});
+
+test("the way back leads to the list at once, also after links were followed in the page", async () => {
+  const { app } = await openTarget();
+  const frame = app.viewer();
+  load(frame, `${ORIGIN}/dashboard`);
+  // A link in the frame is a step of the window, but not one of the app.
+  app.history.pushState();
+  load(frame, `${ORIGIN}/dashboard/2`);
+  await app.element("viewer-back").click();
+  await app.settle();
+  assert.equal(app.viewer(), null);
+  assert.equal(app.history.at, 2);
+});
+
+test("a browser tab opens the page of a message itself, and so does the app with another server", async () => {
+  const inTab = await openTarget({ navigator: {} });
+  assert.equal(inTab.followed, true);
+  assert.equal(inTab.app.viewer(), null);
+  for (const url of ["https://status.example/", "http://nodered.example/dashboard", "https://nodered.example:8443/dashboard"]) {
+    const { app, followed } = await openTarget({ url });
+    assert.equal(followed, true, url);
+    assert.equal(app.viewer(), null, url);
+  }
+  // Whoever asks for a window of its own gets it, where there is a keyboard.
+  for (const key of ["ctrlKey", "metaKey", "shiftKey"]) {
+    const { app } = await openList({ navigator: onHomeScreen, messages: [message("a", { url: "/dashboard" })] });
+    assert.equal(await app.tap(app.deletion("Title a").card, { [key]: true }), true, key);
+    assert.equal(app.viewer(), null, key);
+  }
+});
+
+test("a touch that swipes or closes a message does not open its page", async () => {
+  const { app } = await openList({ navigator: onHomeScreen, messages: [message("a", { url: "/dashboard" })] });
+  const { card, failed } = app.deletion("Title a");
+  await app.finger(card, [[-20], [-80]]).done;
+  assert.equal(await app.tap(card), false);
+  assert.equal(app.viewer(), null);
+  // The text about a failure is no part of the link.
+  await app.tap(card, { target: failed });
+  assert.equal(app.viewer(), null);
+  await app.tap(card);
+  assert.notEqual(app.viewer(), null);
+});
+
+test("a page that does not let itself be shown in the app opens on its own", async () => {
+  const { app } = await openTarget();
+  load(app.viewer(), "", null);
+  await app.settle();
+  assert.equal(app.viewer(), null);
+  assert.deepEqual(app.state.left, [`${ORIGIN}/dashboard`]);
+
+  // Later on, for example with a login page of another server: the last page that was shown.
+  const { app: other } = await openTarget();
+  const frame = other.viewer();
+  load(frame, `${ORIGIN}/dashboard`);
+  load(frame, `${ORIGIN}/dashboard/2`);
+  load(frame, "", null);
+  assert.deepEqual(other.state.left, [`${ORIGIN}/dashboard/2`]);
+  // A frame that is gone has nothing to say any more, not even while another one is open.
+  load(frame, "", null);
+  await other.tap(other.deletion("Title a").card, { button: 0 });
+  load(frame, "", null);
+  assert.notEqual(other.viewer(), null);
+  assert.equal(other.state.left.length, 1);
+});
+
+test("the browser opens what the frame shows by now", async () => {
+  const { app } = await openTarget();
+  const link = app.element("viewer-browser");
+  const frame = app.viewer();
+  // Nothing has been loaded yet.
+  frame.contentWindow = { location: { href: "about:blank" } };
+  await link.click();
+  assert.equal(link.href, `${ORIGIN}/dashboard`);
+  load(frame, `${ORIGIN}/dashboard`);
+  // The page has changed its address without being loaded anew.
+  frame.contentWindow = { location: { href: `${ORIGIN}/dashboard/#/3` } };
+  await link.click();
+  assert.equal(link.href, `${ORIGIN}/dashboard/#/3`);
+  frame.contentWindow = { get location() { throw new Error("another origin"); } };
+  await link.click();
+  assert.equal(link.href, `${ORIGIN}/dashboard`);
+});
+
+test("a page made for a white background gets one, also on a dark device", async () => {
+  const { app } = await openTarget();
+  const frame = app.viewer();
+  const backgroundOf = (options) => {
+    load(frame, `${ORIGIN}/dashboard`, loadedPage(options));
+    return frame.style.background;
+  };
+  assert.equal(backgroundOf({ colorScheme: "light dark" }), "transparent");
+  assert.equal(backgroundOf({}), "");
+  assert.equal(backgroundOf({ meta: "dark light" }), "transparent");
+  assert.equal(backgroundOf({ meta: "light" }), "");
+});
+
+test("a link to another server leaves the frame", async () => {
+  const { app } = await openTarget();
+  const document = load(app.viewer(), `${ORIGIN}/dashboard`);
+  const targetOf = (link) => {
+    document.click(link);
+    return link.target;
+  };
+  assert.equal(targetOf({ origin: "https://status.example", protocol: "https:", target: "" }), "_top");
+  assert.equal(targetOf({ origin: "null", protocol: "tel:", target: "" }), "_top");
+  assert.equal(targetOf({ origin: ORIGIN, protocol: "https:", target: "" }), "");
+  assert.equal(targetOf({ origin: "null", protocol: "javascript:", target: "" }), "");
+  assert.equal(targetOf({ origin: "https://status.example", protocol: "https:", target: "_blank" }), "_blank");
+  // A link in a drawing (SVG) tells no origin.
+  assert.equal(targetOf({ target: "" }), "");
+  document.click();
+});
+
+test("a tap on a notification leads back to the list and loads it", async () => {
+  const { app } = await openTarget();
+  const asked = app.state.requests.length;
+  await app.notificationTapped();
+  assert.equal(app.viewer(), null);
+  assert.equal(app.history.at, 0);
+  assert.deepEqual(paths(app).slice(asked), ["messages"]);
+  // Where the list is open already, it is brought up to date.
+  await app.notificationTapped();
+  assert.deepEqual(paths(app).slice(asked), ["messages", "messages"]);
+  assert.equal(app.history.at, 0);
 });

@@ -1423,7 +1423,7 @@ test("whoever looks at the list has read it, unless only somebody without the se
   const keep = (extra) => configNode.keepMessage(configNode.messageHistory.begin({ title: "One", ...extra }, new Date()), tablet.endpoint);
   const next = async () => {
     const message = configNode.messageHistory.begin({ title: "Next" }, new Date());
-    const number = await configNode.badgeFor(message, tablet.endpoint);
+    const { badge: number } = await configNode.listFor(message, tablet.endpoint);
     configNode.messageHistory.withdraw(message, tablet);
     return number;
   };
