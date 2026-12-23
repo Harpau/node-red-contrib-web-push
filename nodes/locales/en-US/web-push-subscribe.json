@@ -19,22 +19,18 @@
       "code": "none"
     },
     "hint": {
-      "path": "Path of the page below the address of Node-RED.",
-      "pathInUse": "The node \"__node__\" uses the same path. Only one of the two can be reached there, so choose another path.",
-      "publicUrl": "Address under which devices reach Node-RED over HTTPS. It is only used for the link and the QR code below.",
-      "publicUrlEditor": "Empty: the address of this editor.",
-      "publicUrlNeeded": "This editor was loaded without HTTPS, so its own address is of no use to devices. Without an address in this field there is no link and no QR code.",
-      "publicUrlInvalid": "The address has to begin with https:// and must not contain a user name, a query or a fragment.",
+      "path": "Path of the subscription page.",
+      "pathInUse": "The node \"__node__\" already uses this path.",
+      "publicUrlEditor": "Only for the link and the QR code below. Empty: the address of this editor.",
+      "publicUrlNeeded": "HTTPS address of Node-RED, only for the link and the QR code below.",
+      "publicUrlInvalid": "An address such as https://nodered.example.com is expected.",
       "host": "Node-RED address",
-      "page": "Devices open this address.",
-      "pageUnknown": "Devices open the page over HTTPS at this address. With the address of Node-RED in the field above, this becomes a link with a QR code.",
-      "qr": "Or they scan this QR code with their camera.",
-      "title": "Title of the page and the name a device suggests for the home screen.",
-      "language": "Language of the texts on the page. Automatic: German for a browser that asks for German, English for every other.",
-      "code": "New devices have to enter this code on the page. Devices that are already subscribed keep working, also after the code was changed.",
-      "codeOpen": "Without a registration code anyone who can open the page can subscribe, and then gets every notification that is sent to all devices.",
-      "codeShort": "The registration code needs at least 8 characters.",
-      "maxNewPerHour": "How many new devices may subscribe per hour. <code>0</code> means no limit."
+      "qr": "Open on each device, or scan with its camera.",
+      "title": "Also the name on the home screen, best with no more than 12 characters.",
+      "code": "Only new devices have to enter it on the page.",
+      "codeOpen": "Without a code, anyone who can open the page can subscribe.",
+      "codeShort": "At least 8 characters.",
+      "maxNewPerHour": "Limit for new devices. <code>0</code>: no limit."
     },
     "output": {
       "events": "subscription events"

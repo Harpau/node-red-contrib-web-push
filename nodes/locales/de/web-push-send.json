@@ -21,14 +21,14 @@
       "devices": "Küchen-Tablet, Handy"
     },
     "hint": {
-      "devices": "Namen oder IDs von Geräten, durch Kommas getrennt. <code>msg.devices</code> ersetzt dieses Feld.",
-      "title": "Gilt, wenn <code>msg.payload</code> keinen <code>title</code> setzt. Wie bei den beiden Feldern darunter steht hier ein Text oder der Name einer Eigenschaft von <code>msg</code>, eines Kontextwerts oder einer Umgebungsvariable, die für jede Nachricht gelesen wird.",
-      "url": "Wohin die Nachricht führt, wenn <code>msg.payload.url</code> keine andere Adresse nennt. Ein Pfad wie <code>/dashboard</code> genügt. Leer: die Klick-URL des Konfigurations-Nodes.",
+      "devices": "Namen oder IDs. <code>msg.devices</code> ersetzt dieses Feld.",
+      "title": "<code>msg.payload.title</code> ersetzt dieses Feld.",
+      "url": "<code>msg.payload.url</code> ersetzt dieses Feld.",
       "icon": "Adresse eines Bildes für die Benachrichtigung. iPhone, iPad und Safari zeigen stattdessen das Symbol der App.",
-      "tag": "Kennung (englisch „tag“): Eine neue Benachrichtigung ersetzt auf dem Gerät die mit derselben Kennung. iPhone, iPad und Safari beachten sie nicht.",
-      "ttl": "So viele Sekunden hebt der Push-Dienst die Nachricht für ein Gerät auf, das er nicht erreicht. <code>0</code>: sofort zustellen oder verwerfen. Höchstens 2419200 (28 Tage).",
-      "urgency": "Dringlichkeit für ein Gerät, das Strom spart: <code>high</code> wird auch bei schwachem Akku zugestellt, niedrigere Werte dürfen warten, bis das Gerät lädt oder im WLAN ist.",
-      "topic": "Eine neue Nachricht ersetzt die mit demselben Topic, die noch beim Push-Dienst wartet. Bis zu 32 Buchstaben, Ziffern, <code>-</code> und <code>_</code>."
+      "tag": "Kennung, mit der eine neue Benachrichtigung die angezeigte ersetzt. Ohne Wirkung auf iPhone, iPad und in Safari.",
+      "ttl": "Wartezeit auf nicht erreichbare Geräte, höchstens 28 Tage. <code>0</code>: nur sofort zustellen.",
+      "urgency": "<code>high</code>: auch bei schwachem Akku. <code>low</code> und <code>very-low</code>: dürfen auf WLAN oder Ladegerät warten.",
+      "topic": "Kennung, mit der eine neue Nachricht die noch wartende ersetzt. Nur a-z, A-Z, 0-9, <code>-</code> und <code>_</code>, höchstens 32 Zeichen."
     },
     "invalid": {
       "url": "Klick-URL: eine Adresse mit http:// oder https:// oder ein Pfad wie /dashboard"

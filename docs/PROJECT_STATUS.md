@@ -1,6 +1,6 @@
 # Projektstatus
 
-Stand: 2026-12-23, Version 0.13.1, veroeffentlicht. 0.11.0, 0.11.1 und 0.13.0 waren nur Testpakete und nie auf main. 0.9.0 war nie auf npm, ihre Aenderungen stecken in 0.10.0. 0.8.0 ist die erste auf [npm](https://www.npmjs.com/package/@compeso/node-red-contrib-web-push) und in der [Flow Library](https://flows.nodered.org/node/@compeso/node-red-contrib-web-push), keine fruehere wurde veroeffentlicht. Was auf npm liegt, zeigt `npm view @compeso/node-red-contrib-web-push versions`.
+Stand: 2026-12-23, Version 0.13.1, veroeffentlicht. 0.11.0, 0.11.1 und 0.13.0 waren nur Testpakete und nie auf main. 0.9.0 war nie auf npm, ihre Aenderungen stecken in 0.10.0. 0.8.0 ist die erste auf [npm](https://www.npmjs.com/package/@compeso/node-red-contrib-web-push) und in der [Flow Library](https://flows.nodered.org/node/@compeso/node-red-contrib-web-push), keine fruehere wurde veroeffentlicht. Was auf npm liegt, zeigt `npm view @compeso/node-red-contrib-web-push versions`. Seitdem geaendert und noch nicht veroeffentlicht: kuerzere Hinweise in den Dialogen (siehe unten).
 
 ## Entscheidungen
 
@@ -197,6 +197,15 @@ Paket 6 der Revision. Der Projektinhaber hat am 2026-12-21 jeden Punkt einzeln e
 - In einem gewoehnlichen Browser-Tab oeffnet ein Klickziel weiter als eigene Seite: Dort sind die Leisten ohnehin da.
 - Rueckmeldung des Projektinhabers vom selben Tag zum Testpaket 0.13.0: Der Knopf "‹ Nachrichten" trug manchmal einen hellblauen Rand, und er soll "Zurück" heissen. Ursache ist der Fokusring von Safari: Die App gibt dem Knopf beim Oeffnen den Fokus, fuer Vorlesefunktion und Tastatur. Safari zeichnet dabei den Ring, ausser der letzte Fokus kam von einem Klick (`Document::wasLastFocusByClick` in WebKit). Das Antippen einer Nachricht zaehlt dafuer nicht, das eines Knopfes schon (`EventHandler::dispatchMouseEvent`). Deshalb erschien der Ring nur, solange seit dem Laden der App noch kein Knopf angetippt war. Seit 0.13.1 schaltet `moveFocus` den Ring nach einem Antippen ab; mit der Tastatur bleibt er. Belegt am Quelltext von WebKit und an den zwei Bildschirmfotos. Zum Testpaket 0.13.1 schrieb der Projektinhaber am selben Tag "Funktioniert."; gefragt war nach dem Ring nach einem Neustart der App und danach, ob eine neue Mitteilung bei offenem Klickziel zur Liste fuehrt.
 - Der Rahmen hat einen weissen Grund, weil Seiten ohne eigene Farben dafuer gemacht sind, ausser die Seite nennt selbst ein dunkles Farbschema.
+
+### Kurze Hinweise in den Dialogen (nach 0.13.1)
+
+- Anlass: Dem Projektinhaber waren die Hinweise vor einer Version 1.0.0 zu lang. Er hat am 2026-12-23 jeden der 29 Texte einzeln entschieden, je mit zwei kuerzeren Fassungen zur Wahl.
+- Ergebnis: 25 Texte sind gekuerzt, einer ist unveraendert (**Icon URL**), drei entfallen: **Max. subscriptions**, **Language** und die Zeile **Page**, solange die Adresse fehlt. Link und QR-Code haben statt zwei Zeilen eine gemeinsame unter dem QR-Code. Zusammen sind die deutschen Hinweise jetzt weniger als halb so lang.
+- Was wegfaellt, steht weiter in der Hilfe. Das gilt auch fuer zwei Angaben, die bisher zusaetzlich im Dialog standen: dass Node-RED die Texte der letzten Nachrichten in einer Datei aufbewahrt (**History**) und dass das Schluesselpaar einen Umzug von Node-RED mitmachen muss.
+- Der Hinweis des Feldes **Address** besteht nicht mehr aus einem festen Teil und zwei Enden, sondern aus zwei ganzen Texten. Welcher erscheint, entscheidet weiter `editorBase`.
+- Hilfe, README, Fehlermeldungen und Rueckfragen sind unveraendert. Der Eintrag im Changelog fehlt noch: Ein Test verlangt, dass dessen erster Abschnitt die Version des Pakets nennt. Er gehoert in die naechste Version.
+- Geprueft: `npm test` und, mit Node-RED 5.0.12, `npm run test:integration` und `npm run test:browser`; der Teil fuer den Editor (`test/browser/editor.test.js`) auch mit 4.0.0 und 4.1.20. Dazu alle Dialoge auf Deutsch vorher und nachher nebeneinander angesehen (Node-RED 5.0.12).
 
 ## Testnachweise
 

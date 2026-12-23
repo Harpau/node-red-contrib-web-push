@@ -15,13 +15,12 @@
       "subject": "mailto:your-address@example.com"
     },
     "hint": {
-      "subject": "Contact for the push services: your own <code>mailto:</code> address or an <code>https:</code> URL of yours.",
-      "keys": "Generate the keys once, then deploy. Subscribed devices are bound to this key pair, so keep it when you restore or move Node-RED.",
-      "maxSubscriptions": "New devices are refused once this many are subscribed. Blocked devices count as well.",
-      "historySize": "How many of its last messages the subscription page shows to a device, up to 100. For that their texts are kept in a file of Node-RED. 0: no list, and nothing is kept.",
-      "clickUrl": "Where a message leads when the send node names no click URL. A notification opens the list of messages first, or without a history this target directly. A path such as <code>/dashboard</code> is enough.",
-      "pushServices": "Only for a push service of your own: its host name, several separated by commas. The push services of the known browsers are always allowed, every other host stays blocked.",
-      "devices": "What you do in this list takes effect at once, without a deploy, also when you cancel this dialog."
+      "subject": "Contact for the push services: a <code>mailto:</code> or <code>https:</code> address of your own.",
+      "keys": "Subscribed devices are bound to this key pair.",
+      "historySize": "Last messages per device on the subscription page, 0 to 100.",
+      "clickUrl": "Used when the send node names no click URL. A path such as <code>/dashboard</code> is enough.",
+      "pushServices": "Only for a push service of your own: host names, separated by commas.",
+      "devices": "Changes here take effect at once, even if the dialog is cancelled."
     },
     "invalid": {
       "historySize": "History: a whole number from 0 to 100",

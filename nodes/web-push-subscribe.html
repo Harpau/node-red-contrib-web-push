@@ -198,8 +198,6 @@
         shownAddress = mount !== null && base !== null ? base + httpNodeRoot() + mount + "/" : null;
         link.toggle(shownAddress !== null);
         pattern.toggle(shownAddress === null);
-        $("#web-push-subscribe-page-hint").toggle(shownAddress !== null);
-        $("#web-push-subscribe-page-unknown").toggle(shownAddress === null);
         if (shownAddress === null) {
           qrBlock.hide();
           if (mount !== null) {
@@ -238,7 +236,7 @@
 
       // What an empty Address field means depends on how this editor was
       // loaded: its own address stands in for the field only with HTTPS.
-      // The hint below the field ends with the sentence that is true here.
+      // The hint below the field is the one that is true here.
       $("#web-push-subscribe-address-editor").toggle(editorBase() !== null);
       $("#web-push-subscribe-address-needed").toggle(editorBase() === null);
 
@@ -292,7 +290,6 @@
     <label for="node-input-publicUrl"><i class="fa fa-link"></i> <span data-i18n="web-push-subscribe.label.publicUrl"></span></label>
     <input type="text" id="node-input-publicUrl" placeholder="https://nodered.example.com" autocomplete="off" spellcheck="false">
     <div class="web-push-hint">
-      <span data-i18n="web-push-subscribe.hint.publicUrl"></span>
       <span id="web-push-subscribe-address-editor" style="display: none;" data-i18n="web-push-subscribe.hint.publicUrlEditor"></span>
       <span id="web-push-subscribe-address-needed" style="display: none;" data-i18n="web-push-subscribe.hint.publicUrlNeeded"></span>
     </div>
@@ -302,8 +299,6 @@
     <label><i class="fa fa-qrcode"></i> <span data-i18n="web-push-subscribe.label.page"></span></label>
     <a id="web-push-subscribe-link" class="web-push-subscribe-page" target="_blank" rel="noopener noreferrer" style="display: none;"></a>
     <code id="web-push-subscribe-address" class="web-push-subscribe-page"></code>
-    <div class="web-push-hint" id="web-push-subscribe-page-hint" style="display: none;" data-i18n="web-push-subscribe.hint.page"></div>
-    <div class="web-push-hint" id="web-push-subscribe-page-unknown" data-i18n="web-push-subscribe.hint.pageUnknown"></div>
     <div class="web-push-hint" id="web-push-subscribe-qr-block" style="display: none;">
       <canvas id="web-push-subscribe-qr" role="img" data-i18n="[aria-label]web-push-subscribe.label.qr"></canvas>
       <div data-i18n="web-push-subscribe.hint.qr"></div>
@@ -321,7 +316,6 @@
       <option value="en">English</option>
       <option value="de">Deutsch</option>
     </select>
-    <div class="web-push-hint" data-i18n="web-push-subscribe.hint.language"></div>
   </div>
   <div class="form-row">
     <label for="node-input-code"><i class="fa fa-key"></i> <span data-i18n="web-push-subscribe.label.code"></span></label>
