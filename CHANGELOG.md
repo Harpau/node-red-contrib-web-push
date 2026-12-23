@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.14.3 (2026-12-23)
+
+Each send node says whether a tap on its notifications opens the list of
+messages or the click URL, and the hints in the dialogs are shorter. 0.14.0
+to 0.14.2 were test versions that were never published.
+
+### Added
+
+- `web-push send`: **Tap opens** chooses what a tap on the notification opens.
+  *List of messages* is the default and what 0.13.1 does. *Click URL* opens the
+  click URL at once, for devices that reach the target but not the subscription
+  page, or where a login stands in front of that page. The message is in the
+  list all the same and counts as unread until the list is opened. A message
+  without a click URL opens the subscription page in either case.
+- `msg.payload.tapOpens` sets this for one message: `"list"` or `"url"`.
+
+### Changed
+
+- The hints below the fields of all dialogs are shorter, and five of them are
+  gone. What they no longer say is in the help of the nodes.
+
+### Updating
+
+- Nothing has to be done. Send nodes that exist already keep opening the list.
+- Whoever set **History** to `0` only to have a tap open the click URL can
+  switch the list on again and choose *Click URL* in **Tap opens**.
+
 ## 0.13.1 (2026-12-23)
 
 A tap on a notification opens the list of messages first, and the app shows

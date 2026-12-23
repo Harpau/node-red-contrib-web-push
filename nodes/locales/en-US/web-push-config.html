@@ -38,8 +38,9 @@
       device. It is used as it stands: an <code>httpNodeRoot</code> is not put in front of it.
       Test notifications lead to the same place.<br>
       A tap on a notification opens the list of messages on the subscription page first, and from
-      there the message leads to its target. Without a list (<b>History</b> <code>0</code>) the
-      notification opens the target directly, and without a target the subscription page.</dd>
+      there the message leads to its target. With <b>Tap opens: Click URL</b> in the
+      <i>web push send</i> node, or without a list (<b>History</b> <code>0</code>), the notification
+      opens the target directly, and without a target the subscription page.</dd>
     <dt class="optional">Push services <span class="property-type">string</span></dt>
     <dd>Which push services are allowed next to those of Chrome/Android, Firefox, Safari/Apple
       and Edge/Windows: host names, separated by commas. Only needed if you run a push service of

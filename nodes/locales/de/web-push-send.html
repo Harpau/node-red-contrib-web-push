@@ -23,9 +23,18 @@
       anderes nennt: eine Adresse, die das Gerät erreichen kann (<code>https://...</code>), oder
       ein Pfad wie <code>/dashboard</code>. Ein Pfad gehört zu dem Rechnernamen, unter dem das
       Gerät die Anmeldeseite geöffnet hat. Bei leerem Feld gilt die <b>Klick-URL</b> des
-      Konfigurations-Nodes. Das Antippen der Benachrichtigung öffnet zuerst die Liste der
-      Nachrichten auf der Anmeldeseite, von der aus die Nachricht zu ihrem Ziel führt. Ohne Liste
-      (<b>Verlauf</b> <code>0</code> im Konfigurations-Node) öffnet es das Ziel direkt.</dd>
+      Konfigurations-Nodes.</dd>
+    <dt>Klick öffnet <span class="property-type">string</span></dt>
+    <dd>Was das Antippen der Benachrichtigung öffnet, wenn <code>msg.payload.tapOpens</code> nichts
+      anderes nennt.<br>
+      <b>Nachrichtenliste</b>: die Anmeldeseite mit den letzten Nachrichten, von der aus die
+      Nachricht zu ihrer Klick-URL führt. Das Gerät muss diese Seite erreichen können.<br>
+      <b>Klick-URL</b>: sofort die Klick-URL, auch wenn die Anmeldeseite nicht erreichbar ist oder
+      zuerst eine Anmeldung verlangt. Auf dem iPhone trägt das Ziel dann die Leisten eines
+      Browsers. Die Nachricht steht trotzdem in der Liste und gilt als ungelesen, bis die Liste
+      geöffnet wird, auch für die Zahl am Symbol der App.<br>
+      Eine Nachricht ohne Klick-URL öffnet immer die Anmeldeseite. Ohne Liste (<b>Verlauf</b>
+      <code>0</code> im Konfigurations-Node) öffnet das Antippen immer die Klick-URL.</dd>
     <dt>Icon-URL <span class="property-type">string</span></dt>
     <dd>Vollständige Adresse eines kleinen Bildes, das neben dem Text erscheint, wenn
       <code>msg.payload.icon</code> keine andere nennt. Das Gerät lädt das Bild selbst, es muss
@@ -75,6 +84,8 @@
         <li><code>title</code>, <code>body</code>: Titel und Text</li>
         <li><code>url</code>: Adresse oder Pfad, zu dem die Nachricht führt, siehe
           <b>Klick-URL</b></li>
+        <li><code>tapOpens</code>: <code>"list"</code> oder <code>"url"</code>, siehe <b>Klick
+          öffnet</b></li>
         <li><code>icon</code>, <code>image</code>: Adressen eines kleinen und eines großen
           Bildes</li>
         <li><code>tag</code>: siehe <b>Tag</b></li>
@@ -86,9 +97,10 @@
           <code>ltr</code>, <code>rtl</code>)</li>
         <li><code>data</code>: ein beliebiger JSON-Wert für den Service Worker</li>
       </ul>
-      Fehlen <code>title</code>, <code>url</code>, <code>icon</code> oder <code>tag</code> im
-      Objekt, gelten die Einstellungen des Nodes. Die Adressen von Bildern müssen vollständig
-      sein, und die ganze Benachrichtigung darf höchstens 3072 Bytes groß sein.</dd>
+      Fehlen <code>title</code>, <code>url</code>, <code>tapOpens</code>, <code>icon</code> oder
+      <code>tag</code> im Objekt, gelten die Einstellungen des Nodes. Die Adressen von Bildern
+      müssen vollständig sein, und die ganze Benachrichtigung darf höchstens 3072 Bytes groß
+      sein.</dd>
     <dt class="optional">devices <span class="property-type">string | array | object</span></dt>
     <dd>Nur bei <b>Senden an: Geräte per Name</b>: ersetzt das Feld <b>Geräte</b>. Eine
       Zeichenkette enthält Namen oder IDs, durch Kommas getrennt, ein Array je Eintrag einen Namen

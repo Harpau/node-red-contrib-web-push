@@ -1216,3 +1216,48 @@ test("each device gets the number of its unread messages, asked right before eve
   await input(node, { payload: { body: "Door open", badge: 1 }, devices: "Tablet" });
   assert.ok(events.includes("send Tablet 1"), events.join(", "));
 });
+
+test("a tap opens the list or the click URL, as the node or the message says", async () => {
+  const page = "https://nodered.example/push/";
+  const { store } = await createDeviceStore(["Tablet"]);
+  /** The addresses that a tap opens, for each payload sent by a node with this setting. */
+  const opened = async (config, payloads, listFor = async () => ({ url: page, badge: 1 })) => {
+    const configNode = Object.assign(createConfigNode({ store }), { listFor });
+    const sent = [];
+    const node = createSendNode({
+      configNode,
+      config: { url: "https://nodered.example/ui", ...config },
+      sendPush: async (subscription, payload) => {
+        sent.push(JSON.parse(payload).notification.navigate);
+        return accept();
+      },
+    });
+    for (const payload of payloads) {
+      await input(node, { payload });
+    }
+    // Whatever a tap opens, the message is kept for the list, with its click URL.
+    assert.equal(configNode.kept.length, payloads.length);
+    return { sent, urls: configNode.kept.map(({ message }) => message.url) };
+  };
+  const target = "https://nodered.example/ui";
+  const payloads = ["text", { body: "x" }, { body: "x", tapOpens: "list" }, { body: "x", tapOpens: "url" }];
+  // A node of an older flow has no such setting.
+  for (const config of [{}, { tapOpens: "list" }]) {
+    assert.deepEqual(await opened(config, payloads), { sent: [page, page, page, target], urls: Array(4).fill(target) });
+  }
+  assert.deepEqual(await opened({ tapOpens: "url" }, payloads), { sent: [target, target, page, target], urls: Array(4).fill(target) });
+  // Without a click URL there is only the page, and without a list only the click URL.
+  assert.deepEqual((await opened({ tapOpens: "url", url: "" }, ["text"])).sent, [page]);
+  assert.deepEqual((await opened({ tapOpens: "list" }, ["text"], async () => undefined)).sent, [target]);
+});
+
+test("a message with an unknown tapOpens is not sent", async () => {
+  const { store } = await createDeviceStore(["Tablet"]);
+  const node = createSendNode({
+    configNode: createConfigNode({ store }),
+    sendPush: async () => assert.fail("nothing may be sent"),
+  });
+  const [outputs] = await input(node, { payload: { body: "x", tapOpens: "dashboard" } });
+  assert.equal(outputs[0], null);
+  assert.equal(outputs[1].webPush.error, "notification tapOpens must be list or url");
+});

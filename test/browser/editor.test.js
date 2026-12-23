@@ -406,7 +406,13 @@ for (const { catalog, locale } of LANGUAGES) {
       await openDialog(page, "send");
       await page.locator(".form-row", { has: page.locator("#node-input-url") }).locator(".red-ui-typedInput-input").fill("/dashboard/laundry");
       await page.evaluate(() => $("#node-input-title").typedInput("type", "msg").typedInput("value", "heading"));
+      // The node comes from a flow that was saved before there was this choice.
+      assert.equal(await page.inputValue("#node-input-tapOpens"), "list");
+      await page.selectOption("#node-input-tapOpens", "url");
       await closeDialog(page, "ok");
+      await openDialog(page, "send");
+      assert.equal(await page.inputValue("#node-input-tapOpens"), "url");
+      await closeDialog(page, "cancel");
 
       const deployed = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/flows");
       await page.click("#red-ui-header-button-deploy");
@@ -418,7 +424,7 @@ for (const { catalog, locale } of LANGUAGES) {
         settings("cfg1", "publicKey", "historySize", "clickUrl", "pushServices"),
         [publicKey, "0", "/dashboard", `${pushService.host}, push.example.com`],
       );
-      assert.deepEqual(settings("send", "title", "titleType", "url", "urlType"), ["heading", "msg", "/dashboard/laundry", "str"]);
+      assert.deepEqual(settings("send", "title", "titleType", "url", "urlType", "tapOpens"), ["heading", "msg", "/dashboard/laundry", "str", "url"]);
       // The page has the new key, so the private key arrived with it: a pair that does not match is refused.
       await eventually(async () => {
         const html = (await instance.request({ path: "/push/" })).text;

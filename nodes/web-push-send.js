@@ -9,6 +9,7 @@ const {
   NotificationError,
   buildNotification,
   buildSendOptions,
+  chooseTapTarget,
   mergeSendOptions,
 } = require("../lib/notification");
 const { sendPush } = require("../lib/push-client");
@@ -90,6 +91,7 @@ module.exports = function registerWebPushSendNode(RED, dependencies = {}) {
       const type = config[`${field}Type`];
       return [field, SOURCE_TYPES.has(type) ? type : "str"];
     }));
+    node.tapOpens = config.tapOpens;
     node.sendOptionConfig = {
       ttl: config.ttl,
       urgency: config.urgency,
@@ -182,9 +184,11 @@ module.exports = function registerWebPushSendNode(RED, dependencies = {}) {
       }
 
       let notification;
+      let tapOpens;
       let options;
       try {
         notification = buildNotification(msg.payload, await defaultsFor(msg));
+        tapOpens = chooseTapTarget(msg.payload, node.tapOpens);
         options = requestOptions(
           buildSendOptions(mergeSendOptions(node.sendOptionConfig, msg.pushOptions)),
           node.pushConfig.getVapidDetails(),
@@ -226,7 +230,10 @@ module.exports = function registerWebPushSendNode(RED, dependencies = {}) {
         // A stored device may have been removed or blocked since the message came.
         isWanted: async (raw) => !fromStore
           || store.get(raw.endpoint).then((entry) => entry !== undefined && entry.blocked !== true, () => false),
-        listFor: (raw, endpoint) => node.pushConfig.listFor(message, fromStore ? raw.endpoint : endpoint),
+        listFor: async (raw, endpoint) => {
+          const list = await node.pushConfig.listFor(message, fromStore ? raw.endpoint : endpoint);
+          return list && { ...list, tapOpens };
+        },
         // At once and not at the end, so that a device finds the message on its
         // page while others are still waiting for another attempt.
         onAccepted: (raw, endpoint) => node.pushConfig.keepMessage(message, fromStore ? raw.endpoint : endpoint),

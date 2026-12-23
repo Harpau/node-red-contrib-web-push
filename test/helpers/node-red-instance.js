@@ -146,6 +146,19 @@ function flowUnderTest() {
       ttl: "60",
       urgency: "normal",
     }, [["report"], ["report"]]),
+    // A send node that opens the click URL at once, and takes the whole payload as it is.
+    httpIn("in-direct", "post", "/test-flow/send-direct", 700, "pick-direct"),
+    change("pick-direct", 700, [setFromPayload("devices")], "send-direct"),
+    node("send-direct", "web-push send", 700, {
+      config: "cfg1",
+      target: "devices",
+      devices: "",
+      title: "Node-RED",
+      url: "/dashboard",
+      tapOpens: "url",
+      ttl: "60",
+      urgency: "normal",
+    }, [["report"], ["report"]]),
 
     // What every node of the tab shows as its status, by the id of the node.
     node("status", "status", 580, { scope: null }, [["keep-status"]]),

@@ -174,12 +174,18 @@ test("every language has the same keys, placeholders and code terms", () => {
   const [reference, ...others] = LANGUAGES;
   for (const set of NODE_SETS) {
     const expected = loadCatalog(reference, set);
+    // A hint may set the name of a choice as a code term. That one is
+    // translated, and has to read as the dialog shows it in this language.
+    const choices = templateElements(set)
+      .filter(({ tag }) => tag === "option")
+      .map(({ attributes }) => /\bdata-i18n="([^"]*)"/.exec(attributes)?.[1]);
+    const terms = (texts, key) => sorted(codeTerms(texts.get(key)).map((term) => choices.find((choice) => texts.get(choice) === term) ?? term));
     for (const language of others) {
       const texts = loadCatalog(language, set);
       assert.deepEqual(sorted(texts.keys()), sorted(expected.keys()), `${language}/${set.file}.json`);
       for (const [key, text] of texts) {
         assert.deepEqual(placeholders(text), placeholders(expected.get(key)), `${language}: placeholders of ${key}`);
-        assert.deepEqual(sorted(codeTerms(text)), sorted(codeTerms(expected.get(key))), `${language}: code terms of ${key}`);
+        assert.deepEqual(terms(texts, key), terms(expected, key), `${language}: code terms of ${key}`);
       }
     }
   }
@@ -307,7 +313,7 @@ test("the help names the fields of a dialog by their labels", () => {
   const PROPERTIES = {
     "web-push-config": ["label.subject", "label.publicKey", "label.privateKey", "label.maxSubscriptions", "label.historySize", "label.clickUrl", "label.pushServices"],
     "web-push-subscribe": ["label.path", "label.publicUrl", "label.title", "label.language", "label.code", "label.maxNewPerHour"],
-    "web-push-send": ["label.target", "label.devices", "label.title", "label.url", "label.icon", "label.tag", "label.ttl", "label.urgency", "label.topic"],
+    "web-push-send": ["label.target", "label.devices", "label.title", "label.url", "label.tapOpens", "label.icon", "label.tag", "label.ttl", "label.urgency", "label.topic"],
     "web-push-devices": ["label.action"],
   };
   for (const set of NODE_SETS) {

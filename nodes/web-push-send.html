@@ -43,6 +43,7 @@
       titleType: { value: "str" },
       url: { value: "", validate: validateUrl },
       urlType: { value: "str" },
+      tapOpens: { value: "list" },
       icon: { value: "", validate: RED.validators.typedInput("iconType") },
       iconType: { value: "str" },
       tag: { value: "" },
@@ -68,6 +69,12 @@
       };
       target.on("change", showDevices);
       showDevices();
+
+      // A node saved before there was a choice opens the list, as the runtime
+      // does. Node-RED 4.0 does not fill in the default of a new field itself.
+      if (!this.tapOpens) {
+        $("#node-input-tapOpens").val("list");
+      }
 
       SOURCED_FIELDS.forEach(function(field) {
         const input = $("#node-input-" + field);
@@ -121,6 +128,14 @@
     <label for="node-input-url"><i class="fa fa-link"></i> <span data-i18n="web-push-send.label.url"></span></label>
     <input type="text" id="node-input-url" style="width: 70%;" placeholder="https://nodered.example.com/dashboard">
     <input type="hidden" id="node-input-urlType">
+  </div>
+  <div class="form-row">
+    <label for="node-input-tapOpens"><i class="fa fa-hand-pointer-o"></i> <span data-i18n="web-push-send.label.tapOpens"></span></label>
+    <select id="node-input-tapOpens">
+      <option value="list" data-i18n="web-push-send.tapOpens.list"></option>
+      <option value="url" data-i18n="web-push-send.tapOpens.url"></option>
+    </select>
+    <div class="web-push-hint" data-i18n="[html]web-push-send.hint.tapOpens"></div>
   </div>
   <div class="form-row">
     <label for="node-input-icon"><i class="fa fa-picture-o"></i> <span data-i18n="web-push-send.label.icon"></span></label>
