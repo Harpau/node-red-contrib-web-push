@@ -1,10 +1,11 @@
 # Changelog
 
-## 0.14.3 (2026-12-23)
+## 1.0.0 (2026-12-23)
 
-Each send node says whether a tap on its notifications opens the list of
-messages or the click URL, and the hints in the dialogs are shorter. 0.14.0
-to 0.14.2 were test versions that were never published.
+The first stable version. New since 0.13.1: each send node says whether a tap
+on its notifications opens the list of messages or the click URL, and the hints
+in the dialogs are shorter. The versions 0.14.x were test versions that were
+never published.
 
 ### Added
 
