@@ -60,7 +60,7 @@ Eigenstaendiges Node-RED npm-Paket fuer selbst gehostete Web-Push-Benachrichtigu
 
 ## Textregeln
 
-- Jeder Text des Editors steht in beiden Sprachen, mit denselben Schluesseln, Platzhaltern und Code-Begriffen. Neue Texte in `en-US` und `de` zugleich anlegen; `test/locales.test.js` prueft das ohne Editor.
+- Jeder Text des Editors steht in beiden Sprachen, mit denselben Schluesseln, Platzhaltern und Code-Begriffen. Nennt ein Hinweis eine Auswahl des Feldes, steht sie als Code-Begriff da und lautet wie im Auswahlfeld derselben Sprache (`<code>Nachrichtenliste</code>`). Neue Texte in `en-US` und `de` zugleich anlegen; `test/locales.test.js` prueft das ohne Editor.
 - Laufzeittexte bleiben in jeder Sprache englisch: Status der Nodes, `msg.webPush`, Fehlertexte, Logzeilen, die Antworten der Routen und die Testnachricht der Geraeteliste. Flows werten sie aus. Hilfe und README sagen das.
 - Was ein Mensch auf seinem Geraet liest, traegt die Sprache der Anmeldeseite: die Seite selbst und die Testnachricht, die sie ausloest (Titel ist der App title, Text aus `testBody` mit der Uhrzeit). Diese Texte stehen in `lib/client-assets.js` (`TEXTS`), nicht in den Sprachdateien des Editors, in beiden Sprachen mit denselben Schluesseln; `test/client-app.test.js` prueft das. Die Seite zeigt zu jedem Grund (`reason`) einer Antwort ihren eigenen Text; ein neuer Grund braucht einen Eintrag in `reasons` beider Sprachen.
 - Palette-Labels, Node-Namen und Begriffe des Protokolls (Subject, Tag, TTL, Urgency, Topic, Config) werden nicht uebersetzt. Die Liste der gleichlautenden Texte steht in `test/locales.test.js` (`SAME_IN_EVERY_LANGUAGE`).
