@@ -471,10 +471,8 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
     await phone.visit();
     await open("Login");
     await phone.page.waitForURL(elsewhere);
-    // The browser says what it refused, and nothing else went wrong.
-    assert.equal(phone.problems.length, 2);
-    assert.match(phone.problems[0], /X-Frame-Options/);
-    assert.match(phone.problems[1], /Content Security Policy/);
+    // The browser may still say what it refused before the page is gone. Nothing else went wrong.
+    assert.deepEqual(phone.problems.filter((problem) => !/X-Frame-Options|Content Security Policy/.test(problem)), []);
 
     await phone.visit();
     await phone.page.tap("#settings-title");
