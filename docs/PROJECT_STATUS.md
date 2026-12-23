@@ -217,6 +217,7 @@ Paket 6 der Revision. Der Projektinhaber hat am 2026-12-21 jeden Punkt einzeln e
 - Folge auf dem iPhone: Das Ziel erscheint wieder mit den Leisten eines Browsers wie bis 0.12.0, weil es ausserhalb des Pfads der App liegt. Der Rahmen der App gehoert zur Liste.
 - Testnachrichten fuehren weiter zur Liste, weil keine Einstellung eines Send-Nodes fuer sie gilt.
 - Verworfen: ein automatischer Ausweg, bei dem die App merkt, dass die Liste nicht erreichbar ist, und eine gespeicherte Seite mit dem Ziel zeigt. Der Aufwand ist deutlich hoeher, und ob es auf dem iPhone verlaesslich gelingt, ist offen.
+- Deutsche Beschriftung "Klick oeffnet" (in der Datei mit Umlaut) statt "Antippen oeffnet", auf Wunsch des Projektinhabers: Sie passt in eine Zeile. Der englische Name und `tapOpens` bleiben.
 - Hinweis im Dialog nur zu dem, was sich nicht von selbst versteht: Die Liste braucht eine erreichbare Anmeldeseite.
 
 ## Testnachweise

@@ -118,7 +118,7 @@ editor shows these instead:
 | New per hour | Neue pro Stunde |
 | Send to, All devices, Devices by name | Senden an, Alle Geräte, Geräte per Name |
 | Title, Click URL, Icon URL | Titel, Klick-URL, Icon-URL |
-| Tap opens, List of messages | Antippen öffnet, Nachrichtenliste |
+| Tap opens, List of messages | Klick öffnet, Nachrichtenliste |
 | Action | Aktion |
 | List the devices, Set by msg.action | Geräte auflisten, Durch msg.action festgelegt |
 | Remove the devices in msg.devices | Geräte aus msg.devices entfernen |
