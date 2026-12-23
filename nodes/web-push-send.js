@@ -226,9 +226,11 @@ module.exports = function registerWebPushSendNode(RED, dependencies = {}) {
         // A stored device may have been removed or blocked since the message came.
         isWanted: async (raw) => !fromStore
           || store.get(raw.endpoint).then((entry) => entry !== undefined && entry.blocked !== true, () => false),
+        badgeFor: (raw, endpoint) => node.pushConfig.badgeFor(message, fromStore ? raw.endpoint : endpoint),
         // At once and not at the end, so that a device finds the message on its
         // page while others are still waiting for another attempt.
         onAccepted: (raw, endpoint) => node.pushConfig.keepMessage(message, fromStore ? raw.endpoint : endpoint),
+        onAttempted: (raw) => node.pushConfig.messageHistory.withdraw(message, raw),
         onRetry: (number) => setStatus({ fill: "blue", shape: "ring", text: `retrying ${number}` }),
         signal: closing.signal,
         ...dependencies.timing,

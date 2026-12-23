@@ -126,6 +126,20 @@ test("the badge count is sent inside the notification and next to it", () => {
     app_badge: "0",
   });
   assert.equal(withBadge.navigate, undefined, "the shared notification object stays unchanged");
+
+  // The number of the server is for messages that bring none, zero included.
+  const plain = buildNotification({ title: "T" });
+  assert.deepEqual(JSON.parse(serializeForSubscription(plain, {}, 7)), { notification: { title: "T", app_badge: "7" }, app_badge: "7" });
+  assert.deepEqual(JSON.parse(serializeForSubscription(plain, {})), { notification: { title: "T" } });
+  assert.equal(plain.app_badge, undefined, "the shared notification object stays unchanged");
+  for (const badge of [3, 0]) {
+    assert.equal(JSON.parse(serializeForSubscription(buildNotification({ title: "T", badge }), {}, 7)).app_badge, String(badge));
+  }
+  // Whether a message fits does not depend on it.
+  const room = 3073 - Buffer.byteLength(serializeForSubscription(buildNotification({ title: "T", body: "x" }), {}));
+  const full = buildNotification({ title: "T", body: "x".repeat(room) });
+  assert.equal(JSON.parse(serializeForSubscription(full, {}, 12)).app_badge, "12");
+  assert.throws(() => serializeForSubscription(buildNotification({ title: "T", body: "x".repeat(room + 1) }), {}), /larger than 3072/);
 });
 
 test("rejects payloads above the size limit", () => {

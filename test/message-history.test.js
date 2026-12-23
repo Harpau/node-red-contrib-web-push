@@ -215,6 +215,159 @@ test("a file that cannot be written is reported once per cause and tried again",
   assert.deepEqual(warnings, [warnings[0], warnings[0]]);
 });
 
+test("a device takes a message out of its own list only", async () => {
+  const { history, send, titles, file } = setup();
+  const [phone, tablet] = [createSubscription(), createSubscription()];
+  await send([phone, tablet], "One", "Two");
+  await send([phone], "Three");
+  await history.save();
+  const [three, two] = await history.list(phone);
+
+  await history.remove(phone, two.id);
+  assert.deepEqual(await titles(phone), ["Three", "One"]);
+  assert.deepEqual(await titles(tablet), ["Two", "One"]);
+  // The last device that had it takes the text along, also in the file.
+  await history.remove(phone, three.id);
+  await history.save();
+  assert.deepEqual(file().messages.map(({ title, devices }) => [title, devices.length]), [["One", 2], ["Two", 1]]);
+
+  // What the device does not have (any more), and who is no device: nothing changes, nothing is written.
+  for (const [device, id] of [[phone, two.id], [phone, "unknown"], [phone, undefined], [createSubscription(), two.id], [{}, two.id], [undefined, two.id]]) {
+    await history.remove(device, id);
+    assert.equal(history.unsaved, false);
+  }
+  assert.deepEqual(await titles(tablet), ["Two", "One"]);
+  // The place that became free is for a new message, not for one that had fallen out.
+  await send([phone], "Four");
+  assert.deepEqual(await titles(phone), ["Four", "One"]);
+
+  // Also right after a start, when the file has not been read yet.
+  await history.close();
+  const after = setup({ filePath: history.filePath });
+  await after.history.remove(tablet, two.id);
+  assert.deepEqual(await after.titles(tablet), ["One"]);
+});
+
+test("the number for the icon counts what the device has not seen in its list", async () => {
+  const { history, begin, send } = setup();
+  const [phone, tablet] = [createSubscription(), createSubscription()];
+  // What the number would be for a message that is not sent after all.
+  const next = async (device) => {
+    const message = begin("Next");
+    const number = await history.expect(message, device);
+    history.withdraw(message, device);
+    return number;
+  };
+  assert.equal(await next(phone), 1);
+  await send([phone, tablet], "One");
+  await send([phone], "Two");
+  assert.deepEqual([await next(phone), await next(tablet)], [3, 2]);
+
+  // Whoever looks at the list has seen all of it, on this device.
+  assert.equal(await history.markSeen(phone), 0);
+  assert.deepEqual([await next(phone), await next(tablet)], [1, 2]);
+  assert.equal(await history.markSeen(createSubscription()), 0);
+  assert.deepEqual([await next(phone), await next(tablet)], [1, 2]);
+
+  // The number is never higher than what the list can show.
+  await send([phone], "Three", "Four", "Five", "Six");
+  assert.equal(await next(phone), 3);
+  // A message that was deleted, or had to make room, counts no more.
+  await history.remove(phone, (await history.list(phone))[0].id);
+  assert.equal(await next(phone), 3);
+  await history.remove(phone, (await history.list(phone))[0].id);
+  assert.equal(await next(phone), 2);
+
+  // Also where another device keeps the message.
+  await history.markSeen(phone);
+  await send([phone, tablet], "Seven");
+  await history.remove(phone, (await history.list(phone))[0].id);
+  assert.equal(await next(phone), 1);
+
+  // Without the secret there is no list, and so no number.
+  assert.equal(await history.expect(begin("Nobody"), {}), undefined);
+  assert.equal(await history.markSeen({}), 0);
+});
+
+test("messages on their way at the same time count for each other, for as long as they are on their way", async () => {
+  const { history, begin } = setup({ size: 20 });
+  const [phone, tablet] = [createSubscription(), createSubscription()];
+  const [first, second, third] = ["First", "Second", "Third"].map((title) => begin(title));
+  assert.deepEqual(await Promise.all([first, second, third].map((message) => history.expect(message, phone))), [1, 2, 3]);
+  assert.equal(await history.expect(first, tablet), 1);
+  // The same message again, as after a pause: it counts once.
+  assert.equal(await history.expect(first, phone), 3);
+
+  // One arrives, one fails, and one is still waiting for its answer.
+  await history.add(first, phone);
+  history.withdraw(first, phone);
+  history.withdraw(second, phone);
+  history.withdraw(second, phone);
+  const fourth = begin("Fourth");
+  assert.equal(await history.expect(fourth, phone), 3);
+  await history.add(third, phone);
+  await history.add(fourth, phone);
+  assert.equal(await history.expect(begin("Fifth"), phone), 4);
+  history.withdraw(first, tablet);
+  assert.equal(await history.expect(begin("Sixth"), tablet), 1);
+});
+
+test("a number that a flow has set is left alone until a message without one follows", async () => {
+  const { history, begin, filePath, file } = setup();
+  const [phone, tablet] = [createSubscription(), createSubscription()];
+  const deliver = async (device, extra) => {
+    const message = begin("Windows", extra);
+    const number = await history.expect(message, device);
+    await history.add(message, device);
+    return number;
+  };
+  assert.equal(await deliver(phone, { app_badge: "3" }), undefined);
+  assert.equal(await history.markSeen(phone), undefined);
+  assert.equal(await history.markSeen(tablet), 0);
+  // The message itself is one that can be unread, like every other.
+  assert.equal(await deliver(tablet, { app_badge: "0" }), undefined);
+  assert.equal(await deliver(tablet), 2);
+  assert.equal(await history.markSeen(tablet), 0);
+
+  // Also after a restart, and until the device is gone.
+  await history.close();
+  assert.deepEqual(file().flowBadges, [recipientOf(phone)]);
+  const after = setup({ filePath });
+  assert.equal(await after.history.markSeen(phone), undefined);
+  const [only] = await after.history.list(phone);
+  await after.history.remove(phone, only.id);
+  await after.history.save();
+  await after.history.keepOnly([tablet]);
+  assert.equal(await after.history.markSeen(phone), 0);
+  await after.history.save();
+  assert.deepEqual(after.file().flowBadges, []);
+});
+
+test("what was not seen survives a restart, and what an older version has kept counts as seen", async () => {
+  const { history, send, filePath, file } = setup();
+  const [phone, tablet] = [createSubscription(), createSubscription()];
+  await send([phone, tablet], "One", "Two");
+  await history.markSeen(tablet);
+  await history.close();
+  assert.deepEqual(file().messages.map(({ unread }) => unread), [[recipientOf(phone)], [recipientOf(phone)]]);
+  const after = setup({ filePath });
+  assert.deepEqual([await after.history.expect(after.begin("Three"), phone), await after.history.expect(after.begin("Three"), tablet)], [3, 1]);
+  // Seeing is written like everything else, and only where there was something to see.
+  await after.history.markSeen(tablet);
+  assert.equal(after.history.unsaved, false);
+  await after.history.markSeen(phone);
+  assert.equal(after.history.unsaved, true);
+
+  const older = file();
+  delete older.flowBadges;
+  older.messages.forEach((message) => { delete message.unread; });
+  fs.writeFileSync(filePath, JSON.stringify(older));
+  const updated = setup({ filePath });
+  assert.deepEqual(await updated.titles(phone), ["Two", "One"]);
+  assert.equal(await updated.history.expect(updated.begin("Three"), phone), 1);
+  assert.deepEqual(updated.warnings, []);
+});
+
 test("the messages of devices that are gone are forgotten", async () => {
   const { history, send, titles, file } = setup();
   const [phone, tablet] = [createSubscription(), createSubscription()];

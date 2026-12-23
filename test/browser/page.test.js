@@ -48,6 +48,11 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
     const { context, page, problems } = await openPage(browser, options);
     await context.grantPermissions(["notifications"], { origin });
     await context.addInitScript(pushStandIn, subscriptions.map(({ endpoint, keys }) => ({ endpoint, keys })));
+    // Without a window there is no icon to look at, so the calls are counted.
+    await context.addInitScript(() => {
+      window.clearedBadges = 0;
+      Navigator.prototype.clearAppBadge = async () => { window.clearedBadges += 1; };
+    });
     return {
       context,
       page,
@@ -129,6 +134,8 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
     await eventually(async () => (await tablet.view()).hint, en.testSent);
     const [message] = tablet.subscriptions[0].received();
     assert.equal(message.notification.title, APP_TITLE);
+    // The page is open, so there is nothing unread.
+    assert.equal(message.app_badge, undefined);
     assert.match(message.notification.body, new RegExp(`^${en.testBody} \\(\\d{2}:\\d{2}:\\d{2}\\)$`));
 
     await deliverPushMessage(tablet.page, message);
@@ -147,6 +154,7 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
     assert.equal(answer.json().sent, 1);
     const message = tablet.subscriptions[0].received().at(-1);
     assert.equal(message.notification.navigate, `${origin}/dashboard`);
+    assert.equal(message.app_badge, "1");
 
     await deliverPushMessage(tablet.page, message);
     await eventually(() => tablet.notifications("Node-RED"), ["Sent by the test flow"]);
@@ -156,7 +164,8 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
     await tablet.visit();
     await eventually(tablet.messages, [[en.newMessages, ["Node-RED"]], [en.today, [APP_TITLE]]]);
     assert.equal(await tablet.page.innerText(".message.new .message-body"), "Sent by the test flow");
-    await tablet.page.click(".message.new");
+    assert.equal(await tablet.page.evaluate(() => window.clearedBadges), 1);
+    await tablet.page.click(".message.new a");
     await tablet.page.waitForURL(`${origin}/dashboard`);
 
     await tablet.visit();
@@ -169,7 +178,34 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ endpoint, auth: tablet.subscriptions[1].keys.auth }),
     });
-    assert.deepEqual(answer.json(), { ok: true, messages: [] });
+    assert.deepEqual(answer.json(), { ok: true, messages: [], badge: 0 });
+  });
+
+  await t.test("a message is deleted with two taps on the same place, and nothing of the page moves", async () => {
+    const first = tablet.page.locator(".message", { hasText: "Sent by the test flow" });
+    const button = first.locator("button");
+    const [card, cross] = [await first.boundingBox(), await button.boundingBox()];
+    // Large enough for a finger, inside the message and beside its text.
+    assert.ok(cross.width >= 44 && cross.height >= 44, JSON.stringify(cross));
+    assert.ok(cross.x >= card.x && cross.x + cross.width <= card.x + card.width + 0.5);
+    const time = await first.locator("time").boundingBox();
+    assert.ok(time.x + time.width <= cross.x + 0.5, "the time and the button do not overlap");
+    assert.equal(await button.getAttribute("aria-label"), en.deleteMessage);
+
+    const [x, y] = [cross.x + cross.width / 2, cross.y + cross.height / 2];
+    await tablet.page.mouse.click(x, y);
+    assert.equal(await button.innerText(), en.deleteNow);
+    assert.deepEqual(await first.boundingBox(), card);
+    // A tap elsewhere is a "no".
+    await tablet.page.click("h1");
+    assert.equal(await button.getAttribute("aria-label"), en.deleteMessage);
+
+    await tablet.page.mouse.click(x, y);
+    await tablet.page.mouse.click(x, y);
+    await eventually(tablet.messages, [[en.today, [APP_TITLE]]]);
+    assert.equal(new URL(tablet.page.url()).pathname, "/push/");
+    await tablet.visit();
+    await eventually(tablet.messages, [[en.today, [APP_TITLE]]]);
   });
 
   await t.test("an open page shows a message that arrives in the meantime", async () => {
@@ -196,6 +232,86 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
     await watcher.page.click("#disable");
     await eventually(() => instance.stored().map(({ name }) => name), ["Kitchen tablet"]);
     assert.equal(await watcher.page.isVisible("#messages"), false);
+  });
+
+  await t.test("on a phone a swipe to the left deletes a message", async () => {
+    const phone = await newDevice({ locale: "en-US", viewport: { width: 390, height: 480 }, isMobile: true, hasTouch: true });
+    await phone.visit();
+    await phone.page.fill("#name", "Phone");
+    await phone.page.fill("#code", CODE);
+    await phone.page.tap("#enable");
+    await eventually(() => phone.page.innerText("#messages"), en.noMessages);
+    for (let sent = 0; sent < 8; sent += 1) {
+      const answer = await instance.request({
+        method: "POST",
+        path: "/test-flow/send",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ devices: ["Phone"] }),
+      });
+      assert.equal(answer.json().sent, 1);
+    }
+    // The page is open, but asks for its list only every fifteen seconds.
+    assert.equal(phone.subscriptions[0].received().at(-1).app_badge, "8");
+    await phone.visit();
+    const count = () => phone.page.locator(".message").count();
+    await eventually(count, 8);
+
+    // Real touches: the browser decides itself what is a swipe, a tap or scrolling.
+    const session = await phone.context.newCDPSession(phone.page);
+    const finger = async (item, dx, dy) => {
+      const box = await item.boundingBox();
+      const [x, y] = [box.x + box.width * 0.8, box.y + box.height / 2];
+      const touch = (type, touchPoints) => session.send("Input.dispatchTouchEvent", { type, touchPoints });
+      await touch("touchStart", [{ x, y }]);
+      for (let step = 1; step <= 10; step += 1) {
+        await touch("touchMove", [{ x: x + (dx * step) / 10, y: y + (dy * step) / 10 }]);
+      }
+      await touch("touchEnd", []);
+    };
+    const message = phone.page.locator(".message").nth(1);
+    const button = message.locator("button");
+    const label = () => button.getAttribute("aria-label");
+    // How far the message has slid to the left.
+    const slid = () => message.evaluate((item) => Math.round(item.firstElementChild.getBoundingClientRect().left - item.getBoundingClientRect().left - item.clientLeft));
+
+    // The button of a computer takes no room here, but a screen reader finds it.
+    assert.ok((await button.boundingBox()).width <= 1);
+    assert.equal(await label(), en.deleteMessage);
+
+    await finger(message, -20, -150);
+    await eventually(() => phone.page.evaluate(() => window.scrollY > 50), true);
+    assert.deepEqual([await slid(), await label()], [0, en.deleteMessage]);
+
+    // A new visit, because the page goes on scrolling for a while.
+    await phone.visit();
+    await eventually(count, 8);
+    const before = await message.boundingBox();
+    await finger(message, -90, 5);
+    await eventually(slid, -96);
+    assert.equal(await label(), en.deleteNow);
+    assert.deepEqual(await message.boundingBox(), before);
+    // A tap on the message closes it and does not open its link.
+    await phone.page.touchscreen.tap(before.x + 60, before.y + before.height / 2);
+    await eventually(slid, 0);
+    assert.equal(await label(), en.deleteMessage);
+
+    await finger(message, -90, 5);
+    await eventually(slid, -96);
+    await phone.page.touchscreen.tap(before.x + before.width - 40, before.y + before.height / 2);
+    await eventually(count, 7);
+    await finger(message, -280, 5);
+    await eventually(count, 6);
+    assert.equal(new URL(phone.page.url()).pathname, "/push/");
+    await phone.visit();
+    await eventually(count, 6);
+
+    await phone.page.touchscreen.tap(before.x + 60, before.y + before.height / 2);
+    await phone.page.waitForURL(`${origin}/dashboard`);
+    await phone.visit();
+    await phone.page.tap("#settings-title");
+    await phone.page.tap("#disable");
+    await eventually(() => instance.stored().map(({ name }) => name), ["Kitchen tablet"]);
+    assert.deepEqual(phone.problems, []);
   });
 
   await t.test("a device that unsubscribes while the server is away is removed on its next visit", async () => {

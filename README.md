@@ -294,6 +294,7 @@ The routes below the path:
 | `POST <path>/subscribe` | Stores a subscription |
 | `POST <path>/unsubscribe` | Removes a subscription |
 | `POST <path>/messages` | The last messages of the device that asks |
+| `POST <path>/delete-message` | Deletes a message from the list of the device that asks |
 | `POST <path>/rename` | Changes the name of the device that asks |
 | `POST <path>/test` | Sends a test notification to the device that asks |
 
@@ -340,6 +341,19 @@ page is open, it asks for new messages every 15 seconds.
   on the screen because of its `tag`.
 - The list comes from Node-RED, so Node-RED has to be reachable when the page
   is opened. On the device only the ids of the messages it has seen are kept.
+- A swipe to the left on a message shows a **Delete** button. A swipe over more
+  than half of the message deletes it at once. On a computer the **×** of the
+  message shows the button, and a tap or click anywhere else keeps the message.
+  A deleted message does not come back. Other devices that got the same message
+  keep it, and a notification that is still on the screen of the device stays
+  there.
+- The icon of the app shows how many messages are unread, on iPhone and iPad
+  also while the app is closed. All messages are read once the list was open: a
+  tap on a notification that leads elsewhere does not count. Chrome and Edge
+  show the number at the icon of an installed app on Windows and macOS. Android
+  has no number for web apps and marks the icon itself while a notification is
+  open. A flow can set a number of its own with `badge`, which the list then
+  leaves alone.
 - A device that is removed, unsubscribes or renews its subscription starts
   with an empty list.
 - **History** in the config node sets how many messages there are; `0`
@@ -374,12 +388,17 @@ it is set, a new device has to enter it on the page before it can subscribe.
 10, `0` for no limit). Both are described in
 [Securing the subscription page](#securing-the-subscription-page).
 
-The five `POST` routes take a JSON body and answer with JSON. `messages`,
-`rename` and `test` name the device by the `endpoint` of its subscription,
-which only the device itself and its push service know. `messages` also needs
-the `auth` secret of the subscription, which the push service does not know,
-and answers with `{ "ok": true, "messages": [{ id, at, title, body, url }] }`,
-newest first. With another secret the list is empty. `subscribe` and `rename`
+The six `POST` routes take a JSON body and answer with JSON. `messages`,
+`delete-message`, `rename` and `test` name the device by the `endpoint` of its
+subscription, which only the device itself and its push service know.
+`messages` and `delete-message` also need the `auth` secret of the
+subscription, which the push service does not know. `messages` answers with
+`{ "ok": true, "messages": [{ id, at, title, body, url }], "badge": 0 }`,
+newest first, and from then on these messages count as read. `badge` is the
+number that the icon of the app should have now; it is left out where a flow
+has set one. With another secret the list is empty and nothing counts as read. `delete-message` takes the `id` of a
+message and answers with `{ "ok": true }`, also when the device does not have
+that message. `subscribe` and `rename`
 answer with `{ "ok": true, "name": "..." }`, the name under which the device is
 listed; `name` is left out for a device without one. It is the page that asks
 for a name: the routes also accept a device without one, so that a browser can
@@ -389,9 +408,9 @@ and, where the page shows its own message, a `reason`:
 | Status | Meaning |
 | --- | --- |
 | `201`, `200` | Subscription stored, or refreshed for a known device; name stored; test accepted by the push service |
-| `400` | Invalid subscription, invalid JSON, or no `endpoint`; a push service that is not allowed (`unknown-push-service`) |
+| `400` | Invalid subscription, invalid JSON, no `endpoint`, or no `id` for `delete-message`; a push service that is not allowed (`unknown-push-service`) |
 | `403` | Registration code missing (`code-required`) or wrong (`code-invalid`), the device is blocked (`blocked`), or a request from another website |
-| `404` | `messages`, `rename`, `test`: the server does not know the device (`not-registered`). The page then registers it again the way a visit does. |
+| `404` | `messages`, `delete-message`, `rename`, `test`: the server does not know the device (`not-registered`). The page then registers it again the way a visit does; after `delete-message` it only says that the message could not be deleted. |
 | `410` | `test`: the push service has given the subscription up (`expired`). The device was removed and can subscribe again. |
 | `413` | Body larger than 8 KB |
 | `415` | Content type is not `application/json` |
@@ -487,7 +506,7 @@ object may contain:
 | `tag` | Replaces an older notification with the same tag |
 | `lang`, `dir` | Language and text direction (`auto`, `ltr`, `rtl`) |
 | `silent` | No sound or vibration |
-| `badge` | Number for the app icon badge, `0` clears it |
+| `badge` | Number for the app icon badge, `0` clears it (default: how many messages of the [message list](#message-list) are unread) |
 | `data` | Any JSON value passed to the service worker |
 
 The encoded notification may be at most 3072 bytes.
@@ -693,7 +712,9 @@ subscribe app.
 
 The badge count is sent as `app_badge` in two places: inside `notification`,
 where Safari 18.4 to 18.6 read it, and next to it, where Safari 26 and later
-read it.
+read it. It is part of every message to a stored device, because on an iPhone
+nothing else can set the number while the app is closed. A message from a flow
+can bring its own number, and with **History** at `0` only such a number is sent.
 
 ## Securing the subscription page
 
