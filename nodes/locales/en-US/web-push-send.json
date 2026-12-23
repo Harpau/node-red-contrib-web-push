@@ -21,14 +21,12 @@
       "devices": "Kitchen tablet, Phone"
     },
     "hint": {
-      "devices": "Names or ids of devices, separated by commas. <code>msg.devices</code> takes the place of this field.",
-      "title": "Used when <code>msg.payload</code> sets no <code>title</code>. Like the two fields below, this is a text, or the name of a property of <code>msg</code>, a context value or an environment variable that is read for each message.",
-      "url": "Where the message leads, unless <code>msg.payload.url</code> names another address. A path such as <code>/dashboard</code> is enough. Empty: the click URL of the config node.",
+      "devices": "Names or ids.",
       "icon": "Address of a picture for the notification. iPhone, iPad and Safari show the icon of the app instead.",
-      "tag": "A new notification replaces the one on the device that has the same tag. iPhone, iPad and Safari ignore it.",
-      "ttl": "Seconds that the push service keeps the message for a device it cannot reach. <code>0</code>: deliver at once or drop. At most 2419200 (28 days).",
-      "urgency": "How urgent the message is for a device that saves energy: <code>high</code> is delivered even on a low battery, lower values may wait until the device charges or is on Wi-Fi.",
-      "topic": "A new message replaces the one with the same topic that still waits at the push service. Up to 32 letters, digits, <code>-</code> and <code>_</code>."
+      "tag": "Label with which a new notification replaces the one on display. No effect on iPhone, iPad and in Safari.",
+      "ttl": "How long to wait for devices that cannot be reached, at most 28 days. <code>0</code>: deliver at once or not at all.",
+      "urgency": "<code>high</code>: even on a low battery. <code>low</code> and <code>very-low</code>: may wait for Wi-Fi or a charger.",
+      "topic": "Label with which a new message replaces the one still waiting. Only a-z, A-Z, 0-9, <code>-</code> and <code>_</code>, at most 32 characters."
     },
     "invalid": {
       "url": "Click URL: an address with http:// or https://, or a path such as /dashboard"

@@ -12,7 +12,7 @@
       "msg": "Durch msg.action festgelegt"
     },
     "hint": {
-      "devices": "<code>msg.devices</code> nennt Namen oder IDs von Geräten, wie beim Send-Node. Ein leerer Wert ist ein Fehler und bedeutet nie alle Geräte."
+      "devices": "<code>msg.devices</code> nennt Namen oder IDs von Geräten."
     },
     "output": {
       "devices": "Geräte"

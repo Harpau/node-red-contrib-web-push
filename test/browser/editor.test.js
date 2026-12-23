@@ -257,13 +257,13 @@ for (const { catalog, locale } of LANGUAGES) {
           const element = document.getElementById("web-push-subscribe-link");
           return {
             link: element.checkVisibility() ? element.href : null,
-            // Only what is visible: the hint has one ending for each kind of editor.
+            // Only what is visible: there is one hint for each kind of editor.
             hint: $("#node-input-publicUrl").closest(".form-row").find(".web-push-hint")[0].innerText.replace(/\s+/g, " ").trim(),
           };
         });
         return { link, qr: modules && readQr(modules).text, hint };
       };
-      const hint = (ending) => `${text("web-push-subscribe.hint.publicUrl")} ${text(`web-push-subscribe.hint.${ending}`)}`;
+      const hint = (version) => text(`web-push-subscribe.hint.${version}`);
 
       // Loaded without HTTPS, the editor does not know an address for devices.
       const plain = await openEditor();

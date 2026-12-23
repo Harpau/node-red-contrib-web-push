@@ -12,7 +12,7 @@
       "msg": "Set by msg.action"
     },
     "hint": {
-      "devices": "<code>msg.devices</code> holds names or ids of devices, as for the send node. An empty value is an error and never means all devices."
+      "devices": "<code>msg.devices</code> holds names or ids of devices."
     },
     "output": {
       "devices": "devices"

@@ -15,13 +15,12 @@
       "subject": "mailto:eigene-adresse@example.com"
     },
     "hint": {
-      "subject": "Kontakt für die Push-Dienste: die eigene <code>mailto:</code>-Adresse oder eine eigene <code>https:</code>-Adresse.",
-      "keys": "Die Schlüssel einmal erzeugen und dann übernehmen (deploy). Angemeldete Geräte sind an dieses Schlüsselpaar gebunden, deshalb beim Wiederherstellen oder Umziehen von Node-RED beibehalten.",
-      "maxSubscriptions": "Sind so viele Geräte angemeldet, werden neue abgewiesen. Gesperrte Geräte zählen mit.",
-      "historySize": "Wie viele seiner letzten Nachrichten die Anmeldeseite einem Gerät zeigt, höchstens 100. Ihre Texte stehen dafür in einer Datei von Node-RED. 0: keine Liste, und nichts wird aufbewahrt.",
-      "clickUrl": "Wohin eine Nachricht führt, wenn der Send-Node keine Klick-URL nennt. Eine Benachrichtigung öffnet zuerst die Liste der Nachrichten, ohne Verlauf direkt dieses Ziel. Ein Pfad wie <code>/dashboard</code> genügt.",
-      "pushServices": "Nur für einen eigenen Push-Dienst: dessen Rechnername, mehrere durch Kommas getrennt. Die Push-Dienste der bekannten Browser sind immer erlaubt, alle anderen Rechner bleiben gesperrt.",
-      "devices": "Was in dieser Liste geschieht, gilt sofort, ohne Übernahme (deploy), auch wenn dieser Dialog abgebrochen wird."
+      "subject": "Kontakt für die Push-Dienste: eine eigene <code>mailto:</code>- oder <code>https:</code>-Adresse.",
+      "keys": "Angemeldete Geräte sind an dieses Schlüsselpaar gebunden.",
+      "historySize": "Letzte Nachrichten je Gerät auf der Anmeldeseite, 0 bis 100.",
+      "clickUrl": "Gilt, wenn der Send-Node keine Klick-URL nennt. Ein Pfad wie <code>/dashboard</code> genügt.",
+      "pushServices": "Nur für einen eigenen Push-Dienst: Rechnernamen, durch Kommas getrennt.",
+      "devices": "Änderungen hier gelten sofort, auch wenn der Dialog abgebrochen wird."
     },
     "invalid": {
       "historySize": "Verlauf: eine ganze Zahl von 0 bis 100",
