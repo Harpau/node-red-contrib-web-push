@@ -432,7 +432,8 @@ test("a test notification goes to one device and is noted in the list", async ()
   assert.deepEqual(calls[0].subscription, tablet);
   assert.deepEqual(calls[0].payload, {
     web_push: 8030,
-    notification: { title: "Node-RED", body: "Test notification (20 Dec 14:32:05)", tag: "web-push-test", navigate: APP_URL },
+    notification: { title: "Node-RED", body: "Test notification (20 Dec 14:32:05)", tag: "web-push-test", navigate: APP_URL, app_badge: "1" },
+    app_badge: "1",
   });
   // A test that shows up hours later would only confuse.
   assert.deepEqual(calls[0].options, {
@@ -603,6 +604,41 @@ test("a test notification is kept for the device it went to, once it was accepte
   assert.equal(fs.existsSync(historyFile(storeFile)), false);
   await close(node);
   assert.equal(JSON.parse(fs.readFileSync(historyFile(storeFile), "utf8")).messages.length, 1);
+});
+
+test("a test notification brings the number of unread messages, unless the page of the device asked for it", async () => {
+  const badges = [];
+  let answer = () => ({ statusCode: 201 });
+  const sendPush = async (subscription, payload) => {
+    badges.push(JSON.parse(payload).app_badge);
+    return answer();
+  };
+  const { RED, node } = setupDevices({ sendPush });
+  const tablet = createSubscription();
+  const [tabletId] = await addDevices(node, tablet);
+  await act(RED, tabletId, "test");
+  answer = () => { throw Object.assign(new Error("no"), { statusCode: 403 }); };
+  await act(RED, tabletId, "test");
+  answer = () => ({ statusCode: 201 });
+  // The one that failed counts no more.
+  await act(RED, tabletId, "test");
+  await node.sendTestNotification(tabletId, { title: "Page", text: "Test" });
+  assert.deepEqual(badges, ["1", "2", "2", undefined]);
+  // It is in the list all the same, and the page that shows it looks at it.
+  assert.equal((await node.messageHistory.list(tablet)).length, 3);
+
+  // Without a list there is nothing that could be unread.
+  badges.length = 0;
+  const silent = setupDevices({ sendPush, configOverrides: { historySize: 0 } });
+  const [silentId] = await addDevices(silent.node, createSubscription());
+  await act(silent.RED, silentId, "test");
+  assert.deepEqual(badges, [undefined]);
+
+  // Nor for a device that is not in the store, or while the store cannot be read.
+  const message = node.messageHistory.begin({ title: "Lost" }, new Date());
+  assert.equal(await node.badgeFor(message, "https://fcm.googleapis.com/fcm/send/unknown"), undefined);
+  node.store.get = async () => { throw new Error("broken"); };
+  assert.equal(await node.badgeFor(message, tablet.endpoint), undefined);
 });
 
 test("a device that is removed or comes with new keys has no messages any more", async () => {

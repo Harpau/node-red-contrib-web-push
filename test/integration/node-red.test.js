@@ -252,7 +252,7 @@ for (const variant of VARIANTS) {
       const body = { endpoint: first.endpoint, auth: first.keys.auth };
       const own = await post(instance, "messages", body, fromPage);
       assert.equal(own.status, 200);
-      assert.deepEqual(own.json(), { ok: true, messages: [] });
+      assert.deepEqual(own.json(), { ok: true, messages: [], badge: 0 });
       assert.equal(own.headers["cache-control"], "no-store");
       const stranger = await post(instance, "messages", { ...body, endpoint: createSubscription().endpoint }, fromPage);
       assert.equal(stranger.status, 404);
@@ -857,6 +857,9 @@ test("real Node-RED: the last messages of each device survive a deploy, until th
     }
   };
 
+  // The number for the icon of the app in each message, as the device decrypts it.
+  const badgesOf = (name) => devices[name].received().map((message) => message.app_badge);
+
   const send = async (names, heading) => {
     const { sent } = (await flow(instance, "send-sourced", { devices: names, heading, url: "/dashboard" })).json();
     assert.equal(sent, names.length);
@@ -864,6 +867,7 @@ test("real Node-RED: the last messages of each device survive a deploy, until th
   await send(["Tablet", "Phone"], "Doorbell");
   await send(["Tablet"], "Laundry");
   await send(["Tablet"], "Water");
+  assert.deepEqual([badgesOf("Tablet"), badgesOf("Phone")], [["1", "2", "3"], ["1"]]);
   const [newest] = await messagesOf("Tablet");
   assert.deepEqual({ title: newest.title, body: newest.body, url: newest.url }, { title: "Water", body: "Sent by the test flow", url: "/dashboard" });
   assert.ok(Math.abs(Date.parse(newest.at) - Date.now()) < 60_000);
@@ -877,12 +881,19 @@ test("real Node-RED: the last messages of each device survive a deploy, until th
   assert.deepEqual(deleted.json(), { ok: true });
   await titlesBecome("Tablet", ["Water", "Laundry"]);
   await titlesBecome("Phone", ["Doorbell"]);
+  // The device has looked at its list, so the count starts anew.
   await send(["Tablet"], "Dryer");
+  assert.equal(badgesOf("Tablet").at(-1), "1");
 
   // The node that takes over reads what the one before has written when it closed.
   await deployWith("2");
-  await titlesBecome("Tablet", ["Dryer", "Water"]);
   await titlesBecome("Phone", ["Doorbell"]);
+  // Two at the same time count for each other.
+  await Promise.all([send(["Phone"], "Left"), send(["Phone"], "Right")]);
+  assert.deepEqual(badgesOf("Phone").slice(1).sort(), ["1", "2"]);
+  await send(["Tablet"], "Kettle");
+  assert.equal(badgesOf("Tablet").at(-1), "2");
+  await titlesBecome("Tablet", ["Kettle", "Dryer"]);
   assert.equal(fs.statSync(historyFile).mode & 0o777, 0o600);
   const text = fs.readFileSync(historyFile, "utf8");
   for (const { endpoint, keys } of Object.values(devices)) {
@@ -897,6 +908,7 @@ test("real Node-RED: the last messages of each device survive a deploy, until th
   assert.equal(fs.existsSync(historyFile), false);
   await send(["Tablet"], "Unseen");
   assert.deepEqual(await messagesOf("Tablet"), []);
+  assert.equal(badgesOf("Tablet").at(-1), undefined);
   assert.doesNotMatch(instance.output(), /\[error\]|message history/);
   assert.equal(instance.output().includes("Doorbell"), false);
 });

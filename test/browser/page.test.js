@@ -48,6 +48,11 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
     const { context, page, problems } = await openPage(browser, options);
     await context.grantPermissions(["notifications"], { origin });
     await context.addInitScript(pushStandIn, subscriptions.map(({ endpoint, keys }) => ({ endpoint, keys })));
+    // Without a window there is no icon to look at, so the calls are counted.
+    await context.addInitScript(() => {
+      window.clearedBadges = 0;
+      Navigator.prototype.clearAppBadge = async () => { window.clearedBadges += 1; };
+    });
     return {
       context,
       page,
@@ -129,6 +134,8 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
     await eventually(async () => (await tablet.view()).hint, en.testSent);
     const [message] = tablet.subscriptions[0].received();
     assert.equal(message.notification.title, APP_TITLE);
+    // The page is open, so there is nothing unread.
+    assert.equal(message.app_badge, undefined);
     assert.match(message.notification.body, new RegExp(`^${en.testBody} \\(\\d{2}:\\d{2}:\\d{2}\\)$`));
 
     await deliverPushMessage(tablet.page, message);
@@ -147,6 +154,7 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
     assert.equal(answer.json().sent, 1);
     const message = tablet.subscriptions[0].received().at(-1);
     assert.equal(message.notification.navigate, `${origin}/dashboard`);
+    assert.equal(message.app_badge, "1");
 
     await deliverPushMessage(tablet.page, message);
     await eventually(() => tablet.notifications("Node-RED"), ["Sent by the test flow"]);
@@ -156,6 +164,7 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
     await tablet.visit();
     await eventually(tablet.messages, [[en.newMessages, ["Node-RED"]], [en.today, [APP_TITLE]]]);
     assert.equal(await tablet.page.innerText(".message.new .message-body"), "Sent by the test flow");
+    assert.equal(await tablet.page.evaluate(() => window.clearedBadges), 1);
     await tablet.page.click(".message.new a");
     await tablet.page.waitForURL(`${origin}/dashboard`);
 
@@ -169,7 +178,7 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ endpoint, auth: tablet.subscriptions[1].keys.auth }),
     });
-    assert.deepEqual(answer.json(), { ok: true, messages: [] });
+    assert.deepEqual(answer.json(), { ok: true, messages: [], badge: 0 });
   });
 
   await t.test("a message is deleted with two taps on the same place, and nothing of the page moves", async () => {
@@ -241,6 +250,8 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
       });
       assert.equal(answer.json().sent, 1);
     }
+    // The page is open, but asks for its list only every fifteen seconds.
+    assert.equal(phone.subscriptions[0].received().at(-1).app_badge, "8");
     await phone.visit();
     const count = () => phone.page.locator(".message").count();
     await eventually(count, 8);

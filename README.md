@@ -347,6 +347,13 @@ page is open, it asks for new messages every 15 seconds.
   A deleted message does not come back. Other devices that got the same message
   keep it, and a notification that is still on the screen of the device stays
   there.
+- The icon of the app shows how many messages are unread, on iPhone and iPad
+  also while the app is closed. All messages are read once the list was open: a
+  tap on a notification that leads elsewhere does not count. Chrome and Edge
+  show the number at the icon of an installed app on Windows and macOS. Android
+  has no number for web apps and marks the icon itself while a notification is
+  open. A flow can set a number of its own with `badge`, which the list then
+  leaves alone.
 - A device that is removed, unsubscribes or renews its subscription starts
   with an empty list.
 - **History** in the config node sets how many messages there are; `0`
@@ -386,8 +393,10 @@ The six `POST` routes take a JSON body and answer with JSON. `messages`,
 subscription, which only the device itself and its push service know.
 `messages` and `delete-message` also need the `auth` secret of the
 subscription, which the push service does not know. `messages` answers with
-`{ "ok": true, "messages": [{ id, at, title, body, url }] }`, newest first.
-With another secret the list is empty. `delete-message` takes the `id` of a
+`{ "ok": true, "messages": [{ id, at, title, body, url }], "badge": 0 }`,
+newest first, and from then on these messages count as read. `badge` is the
+number that the icon of the app should have now; it is left out where a flow
+has set one. With another secret the list is empty and nothing counts as read. `delete-message` takes the `id` of a
 message and answers with `{ "ok": true }`, also when the device does not have
 that message. `subscribe` and `rename`
 answer with `{ "ok": true, "name": "..." }`, the name under which the device is
@@ -497,7 +506,7 @@ object may contain:
 | `tag` | Replaces an older notification with the same tag |
 | `lang`, `dir` | Language and text direction (`auto`, `ltr`, `rtl`) |
 | `silent` | No sound or vibration |
-| `badge` | Number for the app icon badge, `0` clears it |
+| `badge` | Number for the app icon badge, `0` clears it (default: how many messages of the [message list](#message-list) are unread) |
 | `data` | Any JSON value passed to the service worker |
 
 The encoded notification may be at most 3072 bytes.
@@ -703,7 +712,9 @@ subscribe app.
 
 The badge count is sent as `app_badge` in two places: inside `notification`,
 where Safari 18.4 to 18.6 read it, and next to it, where Safari 26 and later
-read it.
+read it. It is part of every message to a stored device, because on an iPhone
+nothing else can set the number while the app is closed. A message from a flow
+can bring its own number, and with **History** at `0` only such a number is sent.
 
 ## Securing the subscription page
 

@@ -1,12 +1,18 @@
 # Changelog
 
-## 0.11.1 (2026-12-22)
+## 0.12.0 (2026-12-23)
 
-Single messages can be deleted from the list on the page. 0.11.0 was a test
-version that was never published; there a message was deleted with two taps.
+The icon of the app shows how many messages are unread, and single messages
+can be deleted from the list on the page. The versions 0.11.x were test
+versions that were never published.
 
 ### Added
 
+- On iPhone and iPad the icon of the home screen app carries the number of
+  unread messages, also while the app is closed. A message is read once the
+  page with the list was open after it. Chrome and Edge show the number at the
+  icon of an installed app on Windows and macOS. Android has no number for web
+  apps: it marks the icon itself while a notification is open.
 - A swipe to the left on a message in the list shows a **Delete** button, and
   a long swipe deletes the message at once, as in the mail app of a phone. On a
   computer a **×** on the message shows the button. A tap anywhere else keeps
@@ -14,8 +20,16 @@ version that was never published; there a message was deleted with two taps.
   it keep it.
 - The page has a new route, `POST <path>/delete-message`.
 
+### Changed
+
+- A message without a `badge` of its own now sets the number at the icon. Until
+  now it left the number alone. A `badge` in the payload comes first, as
+  before, and the page does not take that number away. With **History** at `0`
+  nothing is counted.
+
 ### Updating
 
+- Messages that were sent before the update count as read.
 - Behind a reverse proxy that lets only single paths of the page through, the
   new route has to be added.
 

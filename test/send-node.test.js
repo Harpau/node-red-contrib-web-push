@@ -57,6 +57,7 @@ function createConfigNode({ store = createMemoryStore(), problems = [], clickUrl
     clickUrl,
     deliveryOrder: new DeliveryOrder(),
     messageHistory: new MessageHistory({ size: 0 }),
+    badgeFor: async () => undefined,
     kept: [],
     async keepMessage(message, endpoint) {
       this.kept.push({ message, endpoint });
@@ -1175,4 +1176,42 @@ test("a message for msg.subscription is offered to the history by its address", 
   await input(node, { payload: "Hello", subscription: { endpoint: endpoint.replace("https://fcm.googleapis.com", "HTTPS://FCM.googleapis.com:443"), keys } });
   // The way the store writes it, so that a device of the store is found.
   assert.deepEqual(configNode.kept.map((entry) => entry.endpoint), [endpoint]);
+});
+
+test("each device gets the number of its unread messages, asked right before every attempt", async () => {
+  const { store, devices } = await createDeviceStore(["Tablet", "Phone"]);
+  const configNode = createConfigNode({ store });
+  const events = [];
+  const nameOf = (endpoint) => devices.find((device) => device.endpoint === endpoint).name;
+  const numbers = { Tablet: 3, Phone: 7 };
+  configNode.badgeFor = async (message, endpoint) => {
+    events.push(`ask ${nameOf(endpoint)}`);
+    numbers[nameOf(endpoint)] += 1;
+    return numbers[nameOf(endpoint)];
+  };
+  configNode.keepMessage = async (message, endpoint) => { events.push(`keep ${nameOf(endpoint)}`); };
+  configNode.messageHistory.withdraw = (message, { endpoint }) => { events.push(`over ${nameOf(endpoint)}`); };
+  let failures = 1;
+  const node = createSendNode({
+    configNode,
+    sendPush: async ({ endpoint }, payload) => {
+      const { app_badge: outside, notification } = JSON.parse(payload);
+      assert.equal(outside, notification.app_badge);
+      events.push(`send ${nameOf(endpoint)} ${outside}`);
+      if (nameOf(endpoint) === "Phone" && failures > 0) {
+        failures -= 1;
+        throw refuse(503);
+      }
+      return accept();
+    },
+  });
+  await input(node, { payload: "Door open" });
+  const of = (name) => events.filter((event) => event.split(" ")[1] === name);
+  assert.deepEqual(of("Tablet"), ["ask Tablet", "send Tablet 4", "keep Tablet", "over Tablet"]);
+  assert.deepEqual(of("Phone"), ["ask Phone", "send Phone 8", "over Phone", "ask Phone", "send Phone 9", "keep Phone", "over Phone"]);
+
+  // The number of the flow comes first.
+  events.length = 0;
+  await input(node, { payload: { body: "Door open", badge: 1 }, devices: "Tablet" });
+  assert.ok(events.includes("send Tablet 1"), events.join(", "));
 });

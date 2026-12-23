@@ -150,6 +150,19 @@ module.exports = function registerWebPushConfigNode(RED, dependencies = {}) {
       }
     };
 
+    /**
+     * The number for the icon of the app on the device with this endpoint,
+     * once this message has arrived there: how many messages it has not seen
+     * in its list. Undefined where there is no list, or where the message
+     * brings a number. messageHistory.withdraw() has to follow. Never rejects.
+     */
+    this.badgeFor = async (message, endpoint) => {
+      if (this.messageHistory.size === 0) {
+        return undefined;
+      }
+      return this.messageHistory.expect(message, await this.store.get(endpoint).catch(() => undefined));
+    };
+
     this.subscriptionOptions = () => ({ pushServices: this.pushServices });
 
     /**
@@ -180,6 +193,9 @@ module.exports = function registerWebPushConfigNode(RED, dependencies = {}) {
         options: requestOptions(sendOptions, this.getVapidDetails()),
         subscriptionOptions: this.subscriptionOptions(),
         send,
+        // Whoever asks on the page has it open: the message is in the list at
+        // once, and there is nothing to count.
+        badgeFor: content ? undefined : (endpoint) => this.badgeFor(message, endpoint),
       });
       // As in the send node: what fails on this machine goes to the log.
       const localCause = outcome.localProblem
@@ -191,6 +207,7 @@ module.exports = function registerWebPushConfigNode(RED, dependencies = {}) {
       if (outcome.result.ok) {
         await this.keepMessage(message, entry.endpoint);
       }
+      this.messageHistory.withdraw(message, entry);
       let removed = false;
       if (outcome.expired) {
         removed = (await this.store.remove([entry.endpoint])) > 0;

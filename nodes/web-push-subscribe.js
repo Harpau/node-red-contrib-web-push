@@ -517,7 +517,13 @@ module.exports = function registerWebPushSubscribeNode(RED, dependencies = {}) {
         }
       },
       // The page of a subscribed device shows the last messages it was sent.
-      messages: aboutOwnMessages("messages could not be read", async (device) => ({ messages: await history.list(device) })),
+      // It asks only while somebody looks at it, so from then on they are seen.
+      // "badge" is left out where the number at the icon belongs to a flow.
+      messages: aboutOwnMessages("messages could not be read", async (device) => {
+        // In this order, a message that comes in between is not lost sight of.
+        const badge = await history.markSeen(device);
+        return { messages: await history.list(device), badge };
+      }),
       // A message that was read can leave the list of the device. The answer is
       // the same where the device does not have it, so a wrong secret learns nothing.
       deleteMessage: aboutOwnMessages("message could not be deleted", async (device, { id }) => {

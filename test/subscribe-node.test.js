@@ -1289,7 +1289,7 @@ test("the page of a device gets the last messages it was sent, and only those", 
 
   const none = await messagesOf(tablet);
   assert.equal(none.statusCode, 200);
-  assert.deepEqual(none.body, { ok: true, messages: [] });
+  assert.deepEqual(none.body, { ok: true, messages: [], badge: 0 });
   // What a person is told stays out of every cache on the way.
   assert.equal(none.headers["Cache-Control"], "no-store");
 
@@ -1326,7 +1326,7 @@ test("the messages of a device need its secret, which its push service does not 
   for (const auth of [undefined, null, "", 42, {}, "AAAA", phone.keys.auth, tablet.keys.p256dh]) {
     const res = await post(RED, "messages", { endpoint: tablet.endpoint, auth });
     assert.equal(res.statusCode, 200, String(auth));
-    assert.deepEqual(res.body, { ok: true, messages: [] }, String(auth));
+    assert.deepEqual(res.body, { ok: true, messages: [], badge: 0 }, String(auth));
   }
 
   for (const endpoint of [undefined, "", 42, null]) {
@@ -1356,7 +1356,7 @@ test("the page has a list of messages only where they are kept", async () => {
   const { RED } = setup({ configOverrides: { historySize: 0 } });
   const subscription = createSubscription();
   await post(RED, "subscribe", { subscription, name: "Tablet" });
-  assert.deepEqual((await post(RED, "messages", { endpoint: subscription.endpoint, auth: subscription.keys.auth })).body, { ok: true, messages: [] });
+  assert.deepEqual((await post(RED, "messages", { endpoint: subscription.endpoint, auth: subscription.keys.auth })).body, { ok: true, messages: [], badge: 0 });
 });
 
 test("a device deletes single messages from its own list", async () => {
@@ -1414,4 +1414,38 @@ test("a device deletes single messages from its own list", async () => {
   const failed = await remove(tablet, one.id);
   assert.equal(failed.statusCode, 500);
   assert.deepEqual(failed.body, { error: "message could not be deleted" });
+});
+
+test("whoever looks at the list has read it, unless only somebody without the secret asked", async () => {
+  const { RED, configNode } = setup();
+  const tablet = createSubscription();
+  await post(RED, "subscribe", { subscription: tablet, name: "Tablet" });
+  const keep = (extra) => configNode.keepMessage(configNode.messageHistory.begin({ title: "One", ...extra }, new Date()), tablet.endpoint);
+  const next = async () => {
+    const message = configNode.messageHistory.begin({ title: "Next" }, new Date());
+    const number = await configNode.badgeFor(message, tablet.endpoint);
+    configNode.messageHistory.withdraw(message, tablet);
+    return number;
+  };
+  const look = (auth = tablet.keys.auth) => post(RED, "messages", { endpoint: tablet.endpoint, auth });
+  await keep();
+  assert.equal(await next(), 2);
+  await look(createSubscription().keys.auth);
+  assert.equal(await next(), 2);
+  assert.equal((await look()).body.badge, 0);
+  assert.equal(await next(), 1);
+
+  // A message that comes just now is in the list, or unread, or both, but never neither.
+  const { list } = configNode.messageHistory;
+  configNode.messageHistory.list = async function listLater(device) {
+    configNode.messageHistory.list = list;
+    await keep();
+    return list.call(this, device);
+  };
+  assert.equal((await look()).body.messages.length, 2);
+  assert.equal(await next(), 2);
+
+  // The number of a flow is not for the page to take away.
+  await keep({ app_badge: "5" });
+  assert.equal((await look()).body.badge, undefined);
 });

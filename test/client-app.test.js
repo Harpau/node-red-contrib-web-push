@@ -1005,7 +1005,7 @@ async function openList({ messages = [], answer, name = NAME, ...options } = {})
     subscription,
     respond: (path, body) => {
       if (path === "messages") {
-        return server.answer ? server.answer(body) : [200, { ok: true, messages: server.messages }];
+        return server.answer ? server.answer(body) : [200, { ok: true, messages: server.messages, badge: server.badge }];
       }
       return options.respond ? options.respond(path, body) : [200, { ok: true, name }];
     },
@@ -1539,4 +1539,57 @@ test("the button that a swipe has shown takes the finger itself, not only a clic
   release([200, { ok: true }]);
   await app.settle();
   assert.deepEqual(app.messages(), []);
+});
+
+/** A browser that can take the number off the icon of the app. `calls` counts how often it did. */
+function badgeNavigator({ fail = false } = {}) {
+  const badge = { calls: 0 };
+  badge.navigator = {
+    clearAppBadge: () => {
+      badge.calls += 1;
+      return fail ? Promise.reject(new Error("no")) : Promise.resolve();
+    },
+  };
+  return badge;
+}
+
+test("a look at the list takes the number off the icon of the app", async () => {
+  const badge = badgeNavigator();
+  const { app, server } = await openList({ messages: [message("a")], navigator: badge.navigator });
+  // Not for a number that belongs to a flow, which the server does not name.
+  assert.equal(badge.calls, 0);
+  server.badge = 0;
+  await app.tick();
+  assert.equal(badge.calls, 1);
+  // The number of a message can arrive after the list that has it, so every answer counts.
+  await app.tick();
+  assert.equal(badge.calls, 2);
+  await app.leave();
+  await app.tick();
+  assert.equal(badge.calls, 2);
+  await app.comeBack();
+  assert.equal(badge.calls, 3);
+
+  // A browser that refuses, or knows no such number, shows the list all the same.
+  for (const navigator of [badgeNavigator({ fail: true }).navigator, {}]) {
+    const other = await openList({ messages: [message("a")], navigator, answer: () => [200, { ok: true, messages: [message("a")], badge: 0 }] });
+    assert.deepEqual(titlesOf(other.app), ["Title a"]);
+    assert.equal(other.app.view().hint, "");
+  }
+});
+
+test("a page that has no list any more takes the last number off the icon once", async () => {
+  const badge = badgeNavigator();
+  const { storage } = (await openList({ messages: [message("a")] })).app;
+  const visit = (stored) => openPage({
+    page: page(), permission: "granted", subscription: createBrowserSubscription(), storage: stored, navigator: badge.navigator, respond: refresh,
+  });
+  await visit(storage);
+  assert.equal(badge.calls, 1);
+  assert.equal(storage.items.has(SEEN_KEY), false);
+  await visit(storage);
+  assert.equal(badge.calls, 1);
+  // Where there never was a list, a number can only be the one of a flow.
+  await visit(createStorage());
+  assert.equal(badge.calls, 1);
 });
