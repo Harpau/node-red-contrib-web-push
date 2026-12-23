@@ -21,9 +21,7 @@
       "devices": "Küchen-Tablet, Handy"
     },
     "hint": {
-      "devices": "Namen oder IDs. <code>msg.devices</code> ersetzt dieses Feld.",
-      "title": "<code>msg.payload.title</code> ersetzt dieses Feld.",
-      "url": "<code>msg.payload.url</code> ersetzt dieses Feld.",
+      "devices": "Namen oder IDs.",
       "icon": "Adresse eines Bildes für die Benachrichtigung. iPhone, iPad und Safari zeigen stattdessen das Symbol der App.",
       "tag": "Kennung, mit der eine neue Benachrichtigung die angezeigte ersetzt. Ohne Wirkung auf iPhone, iPad und in Safari.",
       "ttl": "Wartezeit auf nicht erreichbare Geräte, höchstens 28 Tage. <code>0</code>: nur sofort zustellen.",

@@ -27,7 +27,7 @@
       "host": "Node-RED address",
       "qr": "Open on each device, or scan with its camera.",
       "title": "Also the name on the home screen, best with no more than 12 characters.",
-      "code": "Only new devices have to enter it on the page.",
+      "code": "Only for subscribing new devices.",
       "codeOpen": "Without a code, anyone who can open the page can subscribe.",
       "codeShort": "At least 8 characters.",
       "maxNewPerHour": "Limit for new devices. <code>0</code>: no limit."

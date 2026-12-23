@@ -361,8 +361,8 @@ test("a long text of a dialog stands where it wraps, so that Node-RED does not o
       }
     }
   }
-  // Most hints are that long.
-  assert.ok(long.length >= 20, `only ${long.length} long texts`);
+  // Many hints are that long, so there is something to look at.
+  assert.ok(long.length >= 15, `only ${long.length} long texts`);
 });
 
 test("what a dialog fills in by itself does not make it wider either", () => {

@@ -27,7 +27,7 @@
       "host": "Adresse von Node-RED",
       "qr": "Auf jedem Gerät öffnen oder mit der Kamera scannen.",
       "title": "Auch der Name auf dem Home-Bildschirm, am besten höchstens 12 Zeichen.",
-      "code": "Nur neue Geräte müssen ihn auf der Seite eingeben.",
+      "code": "Nur zum Anmelden neuer Geräte.",
       "codeOpen": "Ohne Code kann sich jeder anmelden, der die Seite öffnen kann.",
       "codeShort": "Mindestens 8 Zeichen.",
       "maxNewPerHour": "Höchstzahl neuer Geräte. <code>0</code>: keine Grenze."

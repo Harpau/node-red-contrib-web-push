@@ -21,9 +21,7 @@
       "devices": "Kitchen tablet, Phone"
     },
     "hint": {
-      "devices": "Names or ids. <code>msg.devices</code> replaces this field.",
-      "title": "<code>msg.payload.title</code> replaces this field.",
-      "url": "<code>msg.payload.url</code> replaces this field.",
+      "devices": "Names or ids.",
       "icon": "Address of a picture for the notification. iPhone, iPad and Safari show the icon of the app instead.",
       "tag": "Label with which a new notification replaces the one on display. No effect on iPhone, iPad and in Safari.",
       "ttl": "How long to wait for devices that cannot be reached, at most 28 days. <code>0</code>: deliver at once or not at all.",

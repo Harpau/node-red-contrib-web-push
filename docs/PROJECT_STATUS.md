@@ -200,9 +200,9 @@ Paket 6 der Revision. Der Projektinhaber hat am 2026-12-21 jeden Punkt einzeln e
 
 ### Kurze Hinweise in den Dialogen (nach 0.13.1)
 
-- Anlass: Dem Projektinhaber waren die Hinweise vor einer Version 1.0.0 zu lang. Er hat am 2026-12-23 jeden der 29 Texte einzeln entschieden, je mit zwei kuerzeren Fassungen zur Wahl.
-- Ergebnis: 25 Texte sind gekuerzt, einer ist unveraendert (**Icon URL**), drei entfallen: **Max. subscriptions**, **Language** und die Zeile **Page**, solange die Adresse fehlt. Link und QR-Code haben statt zwei Zeilen eine gemeinsame unter dem QR-Code. Zusammen sind die deutschen Hinweise jetzt weniger als halb so lang.
-- Was wegfaellt, steht weiter in der Hilfe. Das gilt auch fuer zwei Angaben, die bisher zusaetzlich im Dialog standen: dass Node-RED die Texte der letzten Nachrichten in einer Datei aufbewahrt (**History**) und dass das Schluesselpaar einen Umzug von Node-RED mitmachen muss.
+- Anlass: Dem Projektinhaber waren die Hinweise vor einer Version 1.0.0 zu lang. Er hat am 2026-12-23 jeden der 29 Texte einzeln entschieden, je mit zwei kuerzeren Fassungen zur Wahl, und nach dem Blick auf die Bilder vier davon noch einmal geaendert.
+- Ergebnis: 23 Texte sind gekuerzt, einer ist unveraendert (**Icon URL**), fuenf entfallen: **Max. subscriptions**, **Language**, die Zeile **Page**, solange die Adresse fehlt, sowie **Title** und **Click URL** des Send-Nodes. Link und QR-Code haben statt zwei Zeilen eine gemeinsame unter dem QR-Code. Zusammen sind die deutschen Hinweise jetzt weniger als halb so lang.
+- Was wegfaellt, steht weiter in der Hilfe. Das gilt auch fuer Angaben, die bisher zusaetzlich im Dialog standen: dass `msg.payload` und `msg.devices` den Feldern des Send-Nodes vorgehen, dass Node-RED die Texte der letzten Nachrichten in einer Datei aufbewahrt (**History**) und dass das Schluesselpaar einen Umzug von Node-RED mitmachen muss.
 - Der Hinweis des Feldes **Address** besteht nicht mehr aus einem festen Teil und zwei Enden, sondern aus zwei ganzen Texten. Welcher erscheint, entscheidet weiter `editorBase`.
 - Hilfe, README, Fehlermeldungen und Rueckfragen sind unveraendert. Der Eintrag im Changelog fehlt noch: Ein Test verlangt, dass dessen erster Abschnitt die Version des Pakets nennt. Er gehoert in die naechste Version.
 - Geprueft: `npm test` und, mit Node-RED 5.0.12, `npm run test:integration` und `npm run test:browser`; der Teil fuer den Editor (`test/browser/editor.test.js`) auch mit 4.0.0 und 4.1.20. Dazu alle Dialoge auf Deutsch vorher und nachher nebeneinander angesehen (Node-RED 5.0.12).
