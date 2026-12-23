@@ -874,6 +874,21 @@ test("real Node-RED: the last messages of each device survive a deploy, until th
   await titlesBecome("Tablet", ["Water", "Laundry", "Doorbell"]);
   await titlesBecome("Phone", ["Doorbell"]);
 
+  // A tap opens the click URL at once where the node says so, and the list where the message asks for it.
+  const page = "https://nodered.example/push/";
+  const hall = pushService.subscribe();
+  assert.equal((await post(instance, "subscribe", { subscription: { endpoint: hall.endpoint, keys: hall.keys }, name: "Hall", appUrl: page })).status, 201);
+  const sendDirect = async (payload) => (await flow(instance, "send-direct", { devices: ["Hall"], ...payload })).json();
+  for (const [title, tapOpens, navigate] of [["Direct", undefined, "https://nodered.example/dashboard"], ["Listed", "list", page]]) {
+    assert.equal((await sendDirect({ title, tapOpens })).sent, 1);
+    assert.equal(hall.received().at(-1).notification.navigate, navigate);
+  }
+  assert.equal((await sendDirect({ title: "Wrong", tapOpens: "page" })).error, "notification tapOpens must be list or url");
+  // Both are in the list and lead to the click URL there.
+  assert.deepEqual(hall.received().map((message) => message.app_badge), ["1", "2"]);
+  const kept = (await post(instance, "messages", { endpoint: hall.endpoint, auth: hall.keys.auth })).json().messages;
+  assert.deepEqual(kept.map(({ title, url }) => [title, url]), [["Listed", "/dashboard"], ["Direct", "/dashboard"]]);
+
   // One device deletes a message, the others keep theirs.
   const { id } = (await messagesOf("Tablet")).at(-1);
   const deleted = await post(instance, "delete-message", { endpoint: devices.Tablet.endpoint, auth: devices.Tablet.keys.auth, id });

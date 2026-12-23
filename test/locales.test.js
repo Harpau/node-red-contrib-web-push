@@ -307,7 +307,7 @@ test("the help names the fields of a dialog by their labels", () => {
   const PROPERTIES = {
     "web-push-config": ["label.subject", "label.publicKey", "label.privateKey", "label.maxSubscriptions", "label.historySize", "label.clickUrl", "label.pushServices"],
     "web-push-subscribe": ["label.path", "label.publicUrl", "label.title", "label.language", "label.code", "label.maxNewPerHour"],
-    "web-push-send": ["label.target", "label.devices", "label.title", "label.url", "label.icon", "label.tag", "label.ttl", "label.urgency", "label.topic"],
+    "web-push-send": ["label.target", "label.devices", "label.title", "label.url", "label.tapOpens", "label.icon", "label.tag", "label.ttl", "label.urgency", "label.topic"],
     "web-push-devices": ["label.action"],
   };
   for (const set of NODE_SETS) {

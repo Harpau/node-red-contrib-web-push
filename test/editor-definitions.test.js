@@ -8,7 +8,7 @@ const vm = require("node:vm");
 
 const { normalizeMountPath } = require("../lib/http-routes");
 const { DEFAULT_HISTORY_SIZE, parseHistorySize } = require("../lib/message-history");
-const { parseClickTarget } = require("../lib/notification");
+const { chooseTapTarget, parseClickTarget } = require("../lib/notification");
 const { parsePushServices } = require("../lib/subscriptions");
 
 // What the editor says about a field and what the runtime does with it are
@@ -141,6 +141,19 @@ test("a node saved before a field existed is not marked as wrong", () => {
   assert.equal(ask(loadDefinition("web-push-send").definition, "url", undefined), true);
   const { publicUrl } = loadDefinition("web-push-subscribe").definition.defaults;
   assert.equal(publicUrl.validate(undefined), true);
+});
+
+test("the send dialog offers what the runtime knows for a tap, and starts with the list", () => {
+  const { tapOpens } = loadDefinition("web-push-send").definition.defaults;
+  assert.equal(tapOpens.value, chooseTapTarget("text", undefined));
+  const html = fs.readFileSync(path.join(__dirname, "..", "nodes", "web-push-send.html"), "utf8");
+  const select = /<select id="node-input-tapOpens">([\s\S]*?)<\/select>/.exec(html)[1];
+  const offered = [...select.matchAll(/<option value="([^"]*)"/g)].map((match) => match[1]);
+  assert.deepEqual(offered, ["list", "url"]);
+  for (const choice of offered) {
+    assert.equal(chooseTapTarget("text", choice), choice);
+    assert.equal(chooseTapTarget({ tapOpens: choice }, undefined), choice);
+  }
 });
 
 test("the runtime serves every path that the dialog accepts", () => {

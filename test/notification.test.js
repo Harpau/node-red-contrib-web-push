@@ -7,6 +7,7 @@ const {
   NotificationError,
   buildNotification,
   buildSendOptions,
+  chooseTapTarget,
   mergeSendOptions,
   parseClickTarget,
   serializeForSubscription,
@@ -124,6 +125,45 @@ test("where the device has a list, a tap opens the page with that list", () => {
   // A list whose page is not known leaves the click target as it is.
   const { notification } = JSON.parse(serializeForSubscription(buildNotification({ title: "T", url: "/dashboard" }), { appUrl: url }, { url: undefined, badge: 1 }));
   assert.equal(notification.navigate, "https://nodered.example/dashboard");
+});
+
+test("a tap opens the click target at once where the message says so", () => {
+  const url = "https://nodered.example/web-push/";
+  const opened = (target, subscription, tapOpens) => {
+    const text = serializeForSubscription(buildNotification({ title: "T", url: target }), subscription, { url, badge: 2, tapOpens });
+    const { web_push: magic, app_badge: badge, notification } = JSON.parse(text);
+    assert.deepEqual([magic, badge], [8030, "2"], "the message is in the list and counts there");
+    // Nothing of the choice itself travels to the device.
+    assert.deepEqual(Object.keys(notification).sort(), ["app_badge", "navigate", "title"]);
+    return notification.navigate;
+  };
+  // A subscription from a flow may name no page. The one of the list completes a path then.
+  for (const subscription of [{}, { appUrl: url }]) {
+    assert.equal(opened("/dashboard", subscription, "url"), "https://nodered.example/dashboard");
+    assert.equal(opened("https://status.example/", subscription, "url"), "https://status.example/");
+    // Without a target there is only the page.
+    assert.equal(opened(undefined, subscription, "url"), url);
+    for (const tapOpens of ["list", undefined]) {
+      assert.equal(opened("/dashboard", subscription, tapOpens), url);
+    }
+  }
+});
+
+test("what a tap opens comes from the message, then from the node, and is the list otherwise", () => {
+  assert.equal(chooseTapTarget("text", undefined), "list");
+  assert.equal(chooseTapTarget("text", "url"), "url");
+  assert.equal(chooseTapTarget(5, "list"), "list");
+  // A setting that no dialog writes.
+  assert.equal(chooseTapTarget("text", "page"), "list");
+  assert.equal(chooseTapTarget({ tapOpens: "url" }, "list"), "url");
+  assert.equal(chooseTapTarget({ tapOpens: "list" }, "url"), "list");
+  for (const unset of [undefined, null, ""]) {
+    assert.equal(chooseTapTarget({ tapOpens: unset }, "url"), "url");
+  }
+  for (const wrong of ["URL", "page", true, 1]) {
+    assert.throws(() => chooseTapTarget({ tapOpens: wrong }, "url"), /^NotificationError: notification tapOpens must be list or url$/, String(wrong));
+  }
+  assert.throws(() => chooseTapTarget({ tapOpens: ["url"] }), /^NotificationError: notification tapOpens must be a string$/);
 });
 
 test("the badge count is sent inside the notification and next to it", () => {

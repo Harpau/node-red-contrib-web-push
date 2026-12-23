@@ -6,6 +6,7 @@
       "devices": "Geräte",
       "title": "Titel",
       "url": "Klick-URL",
+      "tapOpens": "Antippen öffnet",
       "icon": "Icon-URL",
       "tag": "Tag",
       "ttl": "TTL (s)",
@@ -17,11 +18,16 @@
       "devices": "Geräte per Name",
       "msg": "msg.subscription"
     },
+    "tapOpens": {
+      "list": "Nachrichtenliste",
+      "url": "Klick-URL"
+    },
     "placeholder": {
       "devices": "Küchen-Tablet, Handy"
     },
     "hint": {
       "devices": "Namen oder IDs.",
+      "tapOpens": "Die Liste braucht eine erreichbare Anmeldeseite.",
       "icon": "Adresse eines Bildes für die Benachrichtigung. iPhone, iPad und Safari zeigen stattdessen das Symbol der App.",
       "tag": "Kennung, mit der eine neue Benachrichtigung die angezeigte ersetzt. Ohne Wirkung auf iPhone, iPad und in Safari.",
       "ttl": "Wartezeit auf nicht erreichbare Geräte, höchstens 28 Tage. <code>0</code>: nur sofort zustellen.",

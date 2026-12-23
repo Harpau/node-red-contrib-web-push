@@ -443,6 +443,32 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
     await eventually(isListShown, true);
     assert.deepEqual(await phone.notifications("Later"), []);
 
+    // Unless the send node says that a tap opens the click URL itself.
+    const direct = await instance.request({
+      method: "POST",
+      path: "/test-flow/send-direct",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ devices: ["Phone"], title: "Direct" }),
+    });
+    assert.equal(direct.json().sent, 1);
+    await deliverPushMessage(phone.page, phone.subscriptions[0].received().at(-1));
+    await eventually(async () => (await phone.notifications("Direct")).length, 1);
+    // A browser opens a window only after a real tap, so the call is noted instead.
+    const windows = await worker.evaluate(async () => {
+      const opened = [];
+      Object.defineProperty(self.clients, "openWindow", { configurable: true, value: async (url) => { opened.push(url); } });
+      const [notification] = await self.registration.getNotifications();
+      const event = new NotificationEvent("notificationclick", { notification });
+      self.dispatchEvent(event);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      delete self.clients.openWindow;
+      return opened;
+    });
+    assert.deepEqual(windows, [`${origin}/dashboard`]);
+    // The message is in the list all the same.
+    await phone.visit();
+    await eventually(async () => (await phone.messages())[0], [en.newMessages, ["Direct"]]);
+
     // With a keyboard, the ring shows the way there and back.
     await phone.page.keyboard.press("Tab");
     await phone.page.locator(".message", { hasText: "Dashboard" }).locator("a").focus();

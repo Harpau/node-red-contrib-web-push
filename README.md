@@ -118,6 +118,7 @@ editor shows these instead:
 | New per hour | Neue pro Stunde |
 | Send to, All devices, Devices by name | Senden an, Alle Geräte, Geräte per Name |
 | Title, Click URL, Icon URL | Titel, Klick-URL, Icon-URL |
+| Tap opens, List of messages | Antippen öffnet, Nachrichtenliste |
 | Action | Aktion |
 | List the devices, Set by msg.action | Geräte auflisten, Durch msg.action festgelegt |
 | Remove the devices in msg.devices | Geräte aus msg.devices entfernen |
@@ -167,9 +168,9 @@ Shared configuration node:
   opened the subscription page, so one setting fits every device. It is used
   as it stands: `httpNodeRoot` is not put in front of it. A tap on the
   notification opens the [message list](#message-list) first, and a tap on the
-  message there leads to the click URL. Without a list (**History** `0`) the
-  notification opens the click URL directly, or the subscription page if there
-  is none.
+  message there leads to the click URL. With **Tap opens** set to *Click URL*
+  in the send node, or without a list (**History** `0`), the notification opens
+  the click URL directly, or the subscription page if there is none.
 - **Push services** (optional): push services that are allowed next to the
   ones [listed above](#how-delivery-works), as host names separated by commas.
   Only needed for a push service of your own, for example a self-hosted
@@ -338,9 +339,12 @@ at the top and are marked. While the page is open, it asks for new messages
 every 15 seconds.
 
 A tap on a notification opens this list, and a tap on a message in the list
-opens its click URL. In the app on the home screen, a page on the same server as
-the subscription page, such as `/dashboard`, then opens inside the app, without
-the bars of a browser. The line above it leads back to the messages, and so does
+opens its click URL. With **Tap opens** set to *Click URL* in the send node, the
+notification opens the click URL itself.
+
+In the app on the home screen, a page on the same server as the subscription
+page, such as `/dashboard`, opens inside the app when its message is tapped in
+the list, without the bars of a browser. The line above it leads back to the messages, and so does
 the back gesture or key of the device. **Open in browser** in that line opens the
 page on its own. An address on another server always opens on its own, and so
 does a page that does not let itself be shown inside another one: with the header
@@ -365,7 +369,8 @@ leave out the own server.
   Chrome and Edge show the number at the icon of an installed app on Windows and
   macOS. Android has no number for web apps and marks the icon itself while a
   notification is open. A flow can set a number of its own with `badge`, which
-  the list then leaves alone.
+  the list then leaves alone. A message whose notification opened the click URL
+  at once stays unread until the list is opened.
 - A device that is removed, unsubscribes or renews its subscription starts
   with an empty list.
 - **History** in the config node sets how many messages there are; `0`
@@ -514,6 +519,7 @@ object may contain:
 | `title` | Title (default: node setting) |
 | `body` | Text |
 | `url` | Absolute URL or path opened on click (default: node setting, then the config node, then the subscription page). An empty text opens the subscription page. |
+| `tapOpens` | What a tap on the notification opens: `"list"` for the [message list](#message-list), `"url"` for the click URL (default: node setting) |
 | `icon`, `image` | Absolute image URLs |
 | `tag` | Replaces an older notification with the same tag |
 | `lang`, `dir` | Language and text direction (`auto`, `ltr`, `rtl`) |
@@ -542,11 +548,23 @@ older version holds texts, as before.
 
 A click URL is an address or, wherever it comes from, a path such as
 `/dashboard`. A path belongs to the host name under which the device opened
-the subscription page. A tap on the notification opens the
-[message list](#message-list), where the message leads to its click URL. Without
-a list it opens the click URL directly, and without a click URL in the message,
-in the node and in the config node the subscription page. The addresses of
-pictures have to be absolute.
+the subscription page. The addresses of pictures have to be absolute.
+
+**Tap opens** says what a tap on the notification opens:
+
+- *List of messages* (default): the [message list](#message-list), where the
+  message leads to its click URL. The device has to be able to reach the
+  subscription page.
+- *Click URL*: the click URL at once. Use this where the device reaches the
+  target but not the subscription page, or where a login stands in front of the
+  page. On the home screen of an iPhone the target then has the bars of a
+  browser, and no line leads back to the list. The message is in the list all
+  the same.
+
+`msg.payload.tapOpens` sets this for one message, with `"list"` or `"url"`; any
+other value is an error. Without a list (**History** `0`) a tap always opens the
+click URL, and without a click URL in the message, in the node and in the config
+node it always opens the subscription page.
 
 Not every device shows everything. Chrome, Edge and Firefox show title, text
 and `icon`; Chrome and Edge show `image` as well. iPhone, iPad and Safari on
@@ -768,8 +786,9 @@ from the internet.
   for the iOS home screen in itself. Test such a login with an iPhone home
   screen app before you rely on it.
 - The page only has to be reachable while a device subscribes or looks at its
-  messages, which is also where a tap on a notification leads. Sending does not
-  need it: Node-RED connects to the push services, never the other way round. A
+  messages, which is also where a tap on a notification leads unless **Tap
+  opens** in the send node is set to *Click URL*. Sending does not need it:
+  Node-RED connects to the push services, never the other way round. A
   message leads to its click URL, so that URL has to be reachable for the device
   as well. A path such as `/dashboard` leads to the host name of the page:
   publish that path only behind a login.
@@ -814,9 +833,10 @@ plain HTTP when a reverse proxy or a tunnel in front of it provides HTTPS.
   services and never comes in from outside, so the rule can be switched off
   once all devices are subscribed. A device needs the page again to subscribe
   anew, for example after new VAPID keys. And a tap on a notification opens
-  the page with the list of messages. To do without it, set **History** to `0`
-  and name a target that the device can reach in **Click URL** or
-  `msg.payload.url`: a tap then opens that target directly. A path such as
+  the page with the list of messages. To do without it, set **Tap opens** in the
+  send node to *Click URL* and name a target that the device can reach in
+  **Click URL** or `msg.payload.url`: a tap then opens that target directly. Test
+  notifications still open the page. A path such as
   `/dashboard` needs a rule of its own, next to the one for the page.
 
 nginx, with the page as the only published path:

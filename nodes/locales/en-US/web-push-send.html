@@ -20,10 +20,18 @@
     <dd>Where the message leads, unless <code>msg.payload.url</code> names something
       else: an address that the device can reach (<code>https://...</code>), or a path such as
       <code>/dashboard</code>. A path belongs to the host name under which the device opened the
-      subscription page. With an empty field the <b>Click URL</b> of the config node applies. A tap
-      on the notification opens the list of messages on the subscription page first, from which the
-      message leads to its target. Without a list (<b>History</b> <code>0</code> in the config node)
-      it opens the target directly.</dd>
+      subscription page. With an empty field the <b>Click URL</b> of the config node applies.</dd>
+    <dt>Tap opens <span class="property-type">string</span></dt>
+    <dd>What a tap on the notification opens, unless <code>msg.payload.tapOpens</code> says
+      something else.<br>
+      <b>List of messages</b>: the subscription page with the last messages, from which the message
+      leads to its click URL. The device has to be able to reach that page.<br>
+      <b>Click URL</b>: the click URL at once, also where the subscription page cannot be reached
+      or asks for a login first. On an iPhone the target then has the bars of a browser. The
+      message is in the list all the same and counts as unread until the list is opened, also for
+      the number at the icon of the app.<br>
+      A message without a click URL always opens the subscription page. Without a list
+      (<b>History</b> <code>0</code> in the config node) a tap always opens the click URL.</dd>
     <dt>Icon URL <span class="property-type">string</span></dt>
     <dd>Absolute address of a small picture that is shown next to the text, unless
       <code>msg.payload.icon</code> names another one. The device loads the picture itself, so it
@@ -68,6 +76,8 @@
       <ul>
         <li><code>title</code>, <code>body</code>: title and text</li>
         <li><code>url</code>: address or path that the message leads to, see <b>Click URL</b></li>
+        <li><code>tapOpens</code>: <code>"list"</code> or <code>"url"</code>, see <b>Tap
+          opens</b></li>
         <li><code>icon</code>, <code>image</code>: addresses of a small and of a large picture</li>
         <li><code>tag</code>: see <b>Tag</b></li>
         <li><code>badge</code>: number at the icon of the app, <code>0</code> removes it. Without it:
@@ -77,9 +87,9 @@
           <code>ltr</code>, <code>rtl</code>)</li>
         <li><code>data</code>: any JSON value for the service worker</li>
       </ul>
-      A <code>title</code>, <code>url</code>, <code>icon</code> or <code>tag</code> that the object
-      leaves out comes from the node settings. The addresses of pictures have to be absolute, and
-      the whole notification may be at most 3072 bytes.</dd>
+      A <code>title</code>, <code>url</code>, <code>tapOpens</code>, <code>icon</code> or
+      <code>tag</code> that the object leaves out comes from the node settings. The addresses of
+      pictures have to be absolute, and the whole notification may be at most 3072 bytes.</dd>
     <dt class="optional">devices <span class="property-type">string | array | object</span></dt>
     <dd>Only with <b>Send to: Devices by name</b>: takes the place of <b>Devices</b>. A string holds
       names or ids separated by commas, an array one name or id per item. Devices as the
