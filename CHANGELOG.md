@@ -1,15 +1,16 @@
 # Changelog
 
-## 0.13.0 (2026-12-23)
+## 0.13.1 (2026-12-23)
 
 A tap on a notification opens the list of messages first, and the app shows
-the page of a message without the bars of a browser.
+the page of a message without the bars of a browser. 0.13.0 was a test version
+that was never published.
 
 ### Added
 
 - In the app on the home screen, the click URL of a message opens inside the
   app when it is a page on the same server as the subscription page. A narrow
-  line above it leads back to the messages; the back gesture or key does the
+  line above it leads **Back** to the messages; the back gesture or key does the
   same. **Open in browser** at the right of that line opens the page on its own.
   Addresses of other servers open as before, and so does a page that does not
   let itself be shown inside another one (`X-Frame-Options: DENY`). In a browser

@@ -399,7 +399,13 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
     await send("Later", "/dashboard");
     assert.equal(phone.subscriptions[0].received().at(-1).app_badge, "1");
     const back = phone.page.locator("#viewer-back");
-    assert.equal(await back.innerText(), `\u2039 ${en.messages}`);
+    assert.equal(await back.innerText(), `\u2039 ${en.back}`);
+    // The element that has the focus, and whether a ring shows it.
+    const focus = () => phone.page.evaluate(() => {
+      const element = document.activeElement;
+      return [element.id || element.className, getComputedStyle(element).outlineStyle !== "none"];
+    });
+    assert.deepEqual(await focus(), ["viewer-back", false]);
     await back.tap();
     assert.equal(await isListShown(), true);
     await eventually(phone.messages, [[en.newMessages, ["Later", ...list[0][1]]]]);
@@ -415,6 +421,7 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
     assert.equal(await isListShown(), false);
     await phone.page.evaluate(() => history.back());
     await eventually(isListShown, true);
+    assert.deepEqual(await focus(), ["message-content", false]);
 
     // The line leads to the list at once, wherever the page has gone.
     await open("Dashboard");
@@ -435,6 +442,15 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
     });
     await eventually(isListShown, true);
     assert.deepEqual(await phone.notifications("Later"), []);
+
+    // With a keyboard, the ring shows the way there and back.
+    await phone.page.keyboard.press("Tab");
+    await phone.page.locator(".message", { hasText: "Dashboard" }).locator("a").focus();
+    await phone.page.keyboard.press("Enter");
+    await eventually(focus, ["viewer-back", true]);
+    await phone.page.keyboard.press("Enter");
+    await eventually(isListShown, true);
+    assert.deepEqual(await focus(), ["message-content", true]);
 
     // Outside of the app: what the frame shows, a link to another server, a
     // page that does not let itself be framed, and a login on another server.

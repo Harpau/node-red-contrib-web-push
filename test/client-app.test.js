@@ -1640,7 +1640,7 @@ test("in the app, the page of a message opens below a line that leads back to th
   const frame = app.viewer();
   assert.equal(frame.src, `${ORIGIN}/dashboard`);
   assert.equal(frame.title, "Title a");
-  assert.equal(app.element("viewer-back").focused, true);
+  assert.equal(app.element("viewer-back").focused.preventScroll, true);
   assert.equal(app.element("viewer-browser").href, `${ORIGIN}/dashboard`);
   load(frame, `${ORIGIN}/dashboard`);
   assert.deepEqual(app.state.left, []);
@@ -1665,7 +1665,28 @@ test("in the app, the page of a message opens below a line that leads back to th
   assert.equal(app.history.length, 2);
 
   const html = renderIndexHtml(page({ language: "de" }));
-  assert.match(html, /<section id="viewer" hidden>\s*<div class="viewer-bar">\s*<button id="viewer-back" type="button">‹ Nachrichten<\/button>\s*<a id="viewer-browser" href="">Im Browser öffnen<\/a>/);
+  assert.match(html, /<section id="viewer" hidden>\s*<div class="viewer-bar">\s*<button id="viewer-back" type="button">‹ Zurück<\/button>\s*<a id="viewer-browser" href="">Im Browser öffnen<\/a>/);
+});
+
+test("only a keyboard gets a ring around what has the focus in the page of a message", async () => {
+  const { app } = await openTarget();
+  const back = app.element("viewer-back");
+  const link = () => app.deletion("Title a").card.children[0];
+  assert.equal(back.style.outline, "none");
+  // Whoever goes on with a keyboard sees where the focus is.
+  await back.blur();
+  assert.equal(back.style.outline, "");
+  await app.history.go(-1);
+  assert.equal(link().style.outline, "none");
+  await link().blur();
+  assert.equal(link().style.outline, "");
+
+  app.deletion("Title a").card.dispatch("click", { detail: 0, target: link() });
+  assert.notEqual(app.viewer(), null);
+  assert.equal(back.style.outline, "");
+  await back.click();
+  assert.equal(link().focused.preventScroll, true);
+  assert.equal(link().style.outline, "");
 });
 
 test("one step back in the history leads from the page of a message to the list", async () => {
