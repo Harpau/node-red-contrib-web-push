@@ -34,13 +34,17 @@
       die Seite keine Liste, und die bisher aufbewahrten Nachrichten werden mit der Übernahme
       (deploy) gelöscht.</dd>
     <dt class="optional">Klick-URL <span class="property-type">string</span></dt>
-    <dd>Wohin das Antippen einer Benachrichtigung führt, wenn weder <code>msg.payload.url</code>
+    <dd>Wohin eine Nachricht führt, wenn weder <code>msg.payload.url</code>
       noch der Node <i>web push send</i> ein Ziel nennt, zum Beispiel zu einem Dashboard: eine
       Adresse (<code>https://...</code>) oder ein Pfad wie <code>/dashboard</code>. Ein Pfad
       gehört zu dem Rechnernamen, unter dem ein Gerät die Anmeldeseite geöffnet hat, deshalb
       passt eine Einstellung für jedes Gerät. Er gilt so, wie er dasteht: Ein
-      <code>httpNodeRoot</code> wird ihm nicht vorangestellt. Bei leerem Feld öffnet das Antippen
-      die Anmeldeseite. Testnachrichten führen zum selben Ziel.</dd>
+      <code>httpNodeRoot</code> wird ihm nicht vorangestellt. Testnachrichten führen zum selben
+      Ziel.<br>
+      Das Antippen einer Benachrichtigung öffnet zuerst die Liste der Nachrichten auf der
+      Anmeldeseite, und von dort führt die Nachricht zu ihrem Ziel. Gibt es keine Liste
+      (<b>Verlauf</b> <code>0</code>), öffnet die Benachrichtigung das Ziel direkt, und ohne Ziel
+      die Anmeldeseite.</dd>
     <dt class="optional">Push-Dienste <span class="property-type">string</span></dt>
     <dd>Welche Push-Dienste neben denen von Chrome/Android, Firefox, Safari/Apple und
       Edge/Windows erlaubt sind: Rechnernamen, durch Kommas getrennt. Nur nötig, wenn ein eigener

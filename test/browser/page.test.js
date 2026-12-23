@@ -25,6 +25,39 @@ const CODE = "k7q2-m9xf-3rtp";
 const { en, de } = TEXTS;
 const skip = reasonToSkip();
 
+/**
+ * Pages of this Node-RED that messages can lead to. For the browser,
+ * "localhost" is another server than "127.0.0.1", where the tests are.
+ */
+function targetPages() {
+  const page = (name, y, { html, headers }) => [
+    { id: `in-${name}`, type: "http in", z: "tab1", name: "", url: `/${name}`, method: "get", upload: false, swaggerDoc: "", x: 700, y, wires: [[`page-${name}`]] },
+    {
+      id: `page-${name}`,
+      type: "function",
+      z: "tab1",
+      name: "",
+      func: `const elsewhere = "http://localhost:" + msg.req.headers.host.split(":")[1] + "/elsewhere";
+msg.headers = { "Content-Type": "text/html", ${headers ?? ""} };
+msg.statusCode = msg.headers.Location ? 302 : 200;
+msg.payload = \`<!DOCTYPE html><title>${name}</title>${html ?? ""}\`;
+return msg;`,
+      outputs: 1,
+      x: 850,
+      y,
+      wires: [[`out-${name}`]],
+    },
+    { id: `out-${name}`, type: "http response", z: "tab1", name: "", statusCode: "", headers: {}, x: 1000, y, wires: [] },
+  ];
+  return [
+    ...page("dashboard", 80, { html: '<a href="/dark">Dark</a> <a href="${elsewhere}">Elsewhere</a>' }),
+    ...page("dark", 140, { html: '<meta name="color-scheme" content="dark light">Dark' }),
+    ...page("closed", 200, { html: "Closed", headers: '"X-Frame-Options": "DENY"' }),
+    ...page("login", 260, { headers: "Location: elsewhere" }),
+    ...page("elsewhere", 320, { html: "Elsewhere" }),
+  ];
+}
+
 test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) => {
   const certificate = createCertificate();
   t.after(() => certificate.remove());
@@ -35,6 +68,7 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
     code: CODE,
     language: "auto",
     config: { clickUrl: "/dashboard", pushServices: pushService.host },
+    moreNodes: targetPages(),
     env: { NODE_EXTRA_CA_CERTS: certificate.certFile },
   });
   t.after(() => instance.stop());
@@ -144,7 +178,7 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
     await eventually(tablet.messages, [[en.newMessages, [APP_TITLE]]]);
   });
 
-  await t.test("a notification of a flow opens the click URL of the config node, as an address on this server", async () => {
+  await t.test("a notification of a flow leads to the list, and brings the number of unread messages", async () => {
     const answer = await instance.request({
       method: "POST",
       path: "/test-flow/send",
@@ -153,7 +187,7 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
     });
     assert.equal(answer.json().sent, 1);
     const message = tablet.subscriptions[0].received().at(-1);
-    assert.equal(message.notification.navigate, `${origin}/dashboard`);
+    assert.equal(message.notification.navigate, `${origin}/push/`);
     assert.equal(message.app_badge, "1");
 
     await deliverPushMessage(tablet.page, message);
@@ -200,7 +234,9 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
     await tablet.page.click("h1");
     assert.equal(await button.getAttribute("aria-label"), en.deleteMessage);
 
+    // The message slides aside for a moment before the button lies open there.
     await tablet.page.mouse.click(x, y);
+    await eventually(() => tablet.page.evaluate((at) => document.elementFromPoint(...at).className, [x, y]), "delete asking");
     await tablet.page.mouse.click(x, y);
     await eventually(tablet.messages, [[en.today, [APP_TITLE]]]);
     assert.equal(new URL(tablet.page.url()).pathname, "/push/");
@@ -312,6 +348,136 @@ test("the subscription page in Chromium", { skip, timeout: 180_000 }, async (t) 
     await phone.page.tap("#disable");
     await eventually(() => instance.stored().map(({ name }) => name), ["Kitchen tablet"]);
     assert.deepEqual(phone.problems, []);
+  });
+
+  await t.test("in the app on the home screen, the page of a message opens below a line that leads back", async () => {
+    const phone = await newDevice({ locale: "en-US", viewport: { width: 390, height: 480 }, isMobile: true, hasTouch: true, colorScheme: "dark" });
+    // The way an iPhone tells that the page was opened from the home screen.
+    await phone.context.addInitScript(() => { Object.defineProperty(Navigator.prototype, "standalone", { value: true }); });
+    await phone.visit();
+    await phone.page.fill("#name", "Phone");
+    await phone.page.fill("#code", CODE);
+    await phone.page.tap("#enable");
+    await eventually(() => phone.page.innerText("#messages"), en.noMessages);
+    const send = async (heading, url) => {
+      const answer = await instance.request({
+        method: "POST",
+        path: "/test-flow/send-sourced",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ devices: ["Phone"], heading, url }),
+      });
+      assert.equal(answer.json().sent, 1);
+    };
+    await send("Login", "/login");
+    await send("Closed", "/closed");
+    await send("Dashboard", "/dashboard");
+    await phone.visit();
+    const list = [[en.newMessages, ["Dashboard", "Closed", "Login"]]];
+    await eventually(phone.messages, list);
+
+    const open = (title) => phone.page.locator(".message", { hasText: title }).locator("a").tap();
+    const frame = phone.page.frameLocator("#viewer iframe");
+    const isListShown = () => phone.page.evaluate(() => document.getElementById("viewer").hidden
+      && document.querySelector("#viewer iframe") === null && document.getElementById("message-list").checkVisibility({ visibilityProperty: true }));
+    const steps = () => phone.page.evaluate(() => history.length);
+    const before = await steps();
+
+    await open("Dashboard");
+    await eventually(() => frame.locator("a").allInnerTexts(), ["Dark", "Elsewhere"]);
+    assert.equal(await isListShown(), false);
+    assert.equal(await phone.page.evaluate(() => document.getElementById("message-list").checkVisibility({ visibilityProperty: true })), false);
+    // The page has all the room below the line, and the address stays the one of the app.
+    const [bar, rest] = [await phone.page.locator(".viewer-bar").boundingBox(), await phone.page.locator("#viewer iframe").boundingBox()];
+    assert.deepEqual([bar.x, bar.y, bar.width], [0, 0, 390]);
+    assert.deepEqual([rest.x, rest.y, rest.width, rest.height], [0, bar.height, 390, 480 - bar.height]);
+    assert.ok(bar.height >= 44 && bar.height < 50, `${bar.height}`);
+    assert.equal(phone.page.url(), `${origin}/push/`);
+    const paper = () => phone.page.evaluate(() => getComputedStyle(document.querySelector("#viewer iframe")).backgroundColor);
+    assert.equal(await paper(), "rgb(255, 255, 255)");
+
+    // What arrives now is not seen, so it counts at the icon.
+    await send("Later", "/dashboard");
+    assert.equal(phone.subscriptions[0].received().at(-1).app_badge, "1");
+    const back = phone.page.locator("#viewer-back");
+    assert.equal(await back.innerText(), `\u2039 ${en.back}`);
+    // The element that has the focus, and whether a ring shows it.
+    const focus = () => phone.page.evaluate(() => {
+      const element = document.activeElement;
+      return [element.id || element.className, getComputedStyle(element).outlineStyle !== "none"];
+    });
+    assert.deepEqual(await focus(), ["viewer-back", false]);
+    await back.tap();
+    assert.equal(await isListShown(), true);
+    await eventually(phone.messages, [[en.newMessages, ["Later", ...list[0][1]]]]);
+
+    // The back key of the device does the same, and first goes back in the page itself.
+    await open("Dashboard");
+    await frame.locator("a", { hasText: "Dark" }).tap();
+    await eventually(() => frame.locator("body").innerText(), "Dark");
+    await eventually(paper, "rgba(0, 0, 0, 0)");
+    assert.equal(await steps(), before + 2);
+    await phone.page.evaluate(() => history.back());
+    await eventually(() => frame.locator("a").count(), 2);
+    assert.equal(await isListShown(), false);
+    await phone.page.evaluate(() => history.back());
+    await eventually(isListShown, true);
+    assert.deepEqual(await focus(), ["message-content", false]);
+
+    // The line leads to the list at once, wherever the page has gone.
+    await open("Dashboard");
+    await frame.locator("a", { hasText: "Dark" }).tap();
+    await eventually(() => frame.locator("body").innerText(), "Dark");
+    await back.tap();
+    assert.equal(await isListShown(), true);
+
+    // A tap on a notification leads to the list as well.
+    await open("Dashboard");
+    await deliverPushMessage(phone.page, phone.subscriptions[0].received().at(-1));
+    await eventually(() => phone.notifications("Later"), ["Sent by the test flow"]);
+    assert.equal(await isListShown(), false);
+    const [worker] = phone.context.serviceWorkers();
+    await worker.evaluate(async () => {
+      const [notification] = await self.registration.getNotifications();
+      self.dispatchEvent(new NotificationEvent("notificationclick", { notification }));
+    });
+    await eventually(isListShown, true);
+    assert.deepEqual(await phone.notifications("Later"), []);
+
+    // With a keyboard, the ring shows the way there and back.
+    await phone.page.keyboard.press("Tab");
+    await phone.page.locator(".message", { hasText: "Dashboard" }).locator("a").focus();
+    await phone.page.keyboard.press("Enter");
+    await eventually(focus, ["viewer-back", true]);
+    await phone.page.keyboard.press("Enter");
+    await eventually(isListShown, true);
+    assert.deepEqual(await focus(), ["message-content", true]);
+
+    // Outside of the app: what the frame shows, a link to another server, a
+    // page that does not let itself be framed, and a login on another server.
+    const elsewhere = `http://localhost:${instance.port}/elsewhere`;
+    await open("Dashboard");
+    await frame.locator("a", { hasText: "Dark" }).tap();
+    await eventually(() => frame.locator("body").innerText(), "Dark");
+    await phone.page.tap("#viewer-browser");
+    await phone.page.waitForURL(`${origin}/dark`);
+    await phone.visit();
+    await open("Dashboard");
+    await frame.locator("a", { hasText: "Elsewhere" }).tap();
+    await phone.page.waitForURL(elsewhere);
+    await phone.visit();
+    assert.deepEqual(phone.problems, []);
+    await open("Closed");
+    await phone.page.waitForURL(`${origin}/closed`);
+    await phone.visit();
+    await open("Login");
+    await phone.page.waitForURL(elsewhere);
+    // The browser may still say what it refused before the page is gone. Nothing else went wrong.
+    assert.deepEqual(phone.problems.filter((problem) => !/X-Frame-Options|Content Security Policy/.test(problem)), []);
+
+    await phone.visit();
+    await phone.page.tap("#settings-title");
+    await phone.page.tap("#disable");
+    await eventually(() => instance.stored().map(({ name }) => name), ["Kitchen tablet"]);
   });
 
   await t.test("a device that unsubscribes while the server is away is removed on its next visit", async () => {

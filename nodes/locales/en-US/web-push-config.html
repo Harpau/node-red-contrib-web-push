@@ -31,13 +31,15 @@
       notifications included. With <code>0</code> the page has no list, and the messages kept so
       far are deleted with the deploy.</dd>
     <dt class="optional">Click URL <span class="property-type">string</span></dt>
-    <dd>Where a tap on a notification leads when neither <code>msg.payload.url</code> nor the
+    <dd>Where a message leads when neither <code>msg.payload.url</code> nor the
       <i>web push send</i> node names a target, for example to a dashboard: an address
       (<code>https://...</code>) or a path such as <code>/dashboard</code>. A path belongs to the
       host name under which a device opened the subscription page, so one setting fits every
       device. It is used as it stands: an <code>httpNodeRoot</code> is not put in front of it.
-      With an empty field a tap opens the subscription page. Test notifications lead to the same
-      place.</dd>
+      Test notifications lead to the same place.<br>
+      A tap on a notification opens the list of messages on the subscription page first, and from
+      there the message leads to its target. Without a list (<b>History</b> <code>0</code>) the
+      notification opens the target directly, and without a target the subscription page.</dd>
     <dt class="optional">Push services <span class="property-type">string</span></dt>
     <dd>Which push services are allowed next to those of Chrome/Android, Firefox, Safari/Apple
       and Edge/Windows: host names, separated by commas. Only needed if you run a push service of

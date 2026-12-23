@@ -107,6 +107,25 @@ test("a click target is an address or a path on the server of the device", () =>
   assert.deepEqual(alone, { notification: { title: "T", navigate: "/dashboard" } });
 });
 
+test("where the device has a list, a tap opens the page with that list", () => {
+  const url = "https://nodered.example/web-push/";
+  // Whatever the message or the subscription names, and also where the subscription names no page.
+  for (const target of [undefined, "/dashboard", "https://status.example/"]) {
+    for (const subscription of [{}, { appUrl: "https://nodered.example/other/" }]) {
+      const notification = buildNotification({ title: "T", url: target });
+      const { navigate } = notification;
+      assert.deepEqual(
+        JSON.parse(serializeForSubscription(notification, subscription, { url })),
+        { web_push: 8030, notification: { title: "T", navigate: url } },
+      );
+      assert.equal(notification.navigate, navigate, "the shared notification object stays unchanged");
+    }
+  }
+  // A list whose page is not known leaves the click target as it is.
+  const { notification } = JSON.parse(serializeForSubscription(buildNotification({ title: "T", url: "/dashboard" }), { appUrl: url }, { url: undefined, badge: 1 }));
+  assert.equal(notification.navigate, "https://nodered.example/dashboard");
+});
+
 test("the badge count is sent inside the notification and next to it", () => {
   // Safari 18.4 to 18.6 read "app_badge" inside "notification", Safari 26 next to it.
   const withBadge = buildNotification({ title: "T", badge: 3 });
@@ -129,16 +148,16 @@ test("the badge count is sent inside the notification and next to it", () => {
 
   // The number of the server is for messages that bring none, zero included.
   const plain = buildNotification({ title: "T" });
-  assert.deepEqual(JSON.parse(serializeForSubscription(plain, {}, 7)), { notification: { title: "T", app_badge: "7" }, app_badge: "7" });
+  assert.deepEqual(JSON.parse(serializeForSubscription(plain, {}, { badge: 7 })), { notification: { title: "T", app_badge: "7" }, app_badge: "7" });
   assert.deepEqual(JSON.parse(serializeForSubscription(plain, {})), { notification: { title: "T" } });
   assert.equal(plain.app_badge, undefined, "the shared notification object stays unchanged");
   for (const badge of [3, 0]) {
-    assert.equal(JSON.parse(serializeForSubscription(buildNotification({ title: "T", badge }), {}, 7)).app_badge, String(badge));
+    assert.equal(JSON.parse(serializeForSubscription(buildNotification({ title: "T", badge }), {}, { badge: 7 })).app_badge, String(badge));
   }
   // Whether a message fits does not depend on it.
   const room = 3073 - Buffer.byteLength(serializeForSubscription(buildNotification({ title: "T", body: "x" }), {}));
   const full = buildNotification({ title: "T", body: "x".repeat(room) });
-  assert.equal(JSON.parse(serializeForSubscription(full, {}, 12)).app_badge, "12");
+  assert.equal(JSON.parse(serializeForSubscription(full, {}, { badge: 12 })).app_badge, "12");
   assert.throws(() => serializeForSubscription(buildNotification({ title: "T", body: "x".repeat(room + 1) }), {}), /larger than 3072/);
 });
 

@@ -473,22 +473,32 @@ test("a test notification goes to one device and is noted in the list", async ()
   assert.equal(calls.length, 3);
 });
 
-test("a tap on a test notification leads to the click URL of the config node", async () => {
+test("a tap on a test notification leads to the list, and without a list to the click URL of the config node", async () => {
   const targets = [];
-  const setupWith = (clickUrl) => setupDevices({
-    configOverrides: { clickUrl },
+  const setupWith = (clickUrl, historySize) => setupDevices({
+    configOverrides: { clickUrl, historySize },
     sendPush: async (subscription, payload) => {
       targets.push(JSON.parse(payload).notification.navigate);
       return { statusCode: 201 };
     },
   });
   for (const clickUrl of ["/dashboard?room=1", "https://status.example/", ""]) {
-    const { RED, node } = setupWith(clickUrl);
+    const { RED, node } = setupWith(clickUrl, 0);
     const [id] = await addDevices(node, { ...createSubscription(), appUrl: APP_URL });
     assert.equal((await act(RED, id, "test")).body.ok, true);
   }
   // A path belongs to the server under which this device opened the page.
   assert.deepEqual(targets, ["https://nodered.example/dashboard?room=1", "https://status.example/", APP_URL]);
+
+  // The click URL waits in the list, also where the page itself asks for the test.
+  targets.length = 0;
+  const { RED, node } = setupWith("/dashboard", 20);
+  const tablet = { ...createSubscription(), appUrl: APP_URL };
+  const [id] = await addDevices(node, tablet);
+  await act(RED, id, "test");
+  await node.sendTestNotification(id, { title: "Page", text: "Test" });
+  assert.deepEqual(targets, [APP_URL, APP_URL]);
+  assert.deepEqual((await node.messageHistory.list(tablet)).map(({ url }) => url), ["/dashboard", "/dashboard"]);
 });
 
 test("a test notification that fails on this machine is explained in the log, without secrets", async () => {
@@ -632,13 +642,27 @@ test("a test notification brings the number of unread messages, unless the page 
   const silent = setupDevices({ sendPush, configOverrides: { historySize: 0 } });
   const [silentId] = await addDevices(silent.node, createSubscription());
   await act(silent.RED, silentId, "test");
-  assert.deepEqual(badges, [undefined]);
+  assert.equal((await silent.node.sendTestNotification(silentId, { title: "Page", text: "Test" })).ok, true);
+  assert.deepEqual(badges, [undefined, undefined]);
 
   // Nor for a device that is not in the store, or while the store cannot be read.
   const message = node.messageHistory.begin({ title: "Lost" }, new Date());
-  assert.equal(await node.badgeFor(message, "https://fcm.googleapis.com/fcm/send/unknown"), undefined);
+  assert.equal(await node.listFor(message, "https://fcm.googleapis.com/fcm/send/unknown"), undefined);
   node.store.get = async () => { throw new Error("broken"); };
-  assert.equal(await node.badgeFor(message, tablet.endpoint), undefined);
+  assert.equal(await node.listFor(message, tablet.endpoint), undefined);
+});
+
+test("the list of a device is on the page that the store has for it", async () => {
+  const { node } = setupDevices();
+  const [tablet, old] = [{ ...createSubscription(), appUrl: APP_URL }, createSubscription()];
+  await addDevices(node, tablet, old);
+  const message = node.messageHistory.begin({ title: "One" }, new Date());
+  assert.deepEqual(await node.listFor(message, tablet.endpoint), { url: APP_URL, badge: 1 });
+  // Subscribed by a version that did not note the page yet.
+  assert.deepEqual(await node.listFor(message, old.endpoint), { url: undefined, badge: 1 });
+  // A message with a number of its own is in the list like any other.
+  const withNumber = node.messageHistory.begin({ title: "Two", app_badge: "5" }, new Date());
+  assert.deepEqual(await node.listFor(withNumber, tablet.endpoint), { url: APP_URL, badge: undefined });
 });
 
 test("a device that is removed or comes with new keys has no messages any more", async () => {

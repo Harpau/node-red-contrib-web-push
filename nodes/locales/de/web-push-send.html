@@ -19,11 +19,13 @@
     <dd>Titel der Benachrichtigung, wenn <code>msg.payload.title</code> keinen setzt. Eine
       Benachrichtigung ohne Titel wird nicht gesendet.</dd>
     <dt>Klick-URL <span class="property-type">string</span></dt>
-    <dd>Was ein Antippen der Benachrichtigung öffnet, wenn <code>msg.payload.url</code> nichts
+    <dd>Wohin die Nachricht führt, wenn <code>msg.payload.url</code> nichts
       anderes nennt: eine Adresse, die das Gerät erreichen kann (<code>https://...</code>), oder
       ein Pfad wie <code>/dashboard</code>. Ein Pfad gehört zu dem Rechnernamen, unter dem das
       Gerät die Anmeldeseite geöffnet hat. Bei leerem Feld gilt die <b>Klick-URL</b> des
-      Konfigurations-Nodes, und ohne diese öffnet das Antippen die Anmeldeseite.</dd>
+      Konfigurations-Nodes. Das Antippen der Benachrichtigung öffnet zuerst die Liste der
+      Nachrichten auf der Anmeldeseite, von der aus die Nachricht zu ihrem Ziel führt. Ohne Liste
+      (<b>Verlauf</b> <code>0</code> im Konfigurations-Node) öffnet es das Ziel direkt.</dd>
     <dt>Icon-URL <span class="property-type">string</span></dt>
     <dd>Vollständige Adresse eines kleinen Bildes, das neben dem Text erscheint, wenn
       <code>msg.payload.icon</code> keine andere nennt. Das Gerät lädt das Bild selbst, es muss
@@ -71,7 +73,7 @@
       Ein Objekt kann setzen:
       <ul>
         <li><code>title</code>, <code>body</code>: Titel und Text</li>
-        <li><code>url</code>: Adresse oder Pfad, den ein Antippen öffnet, siehe
+        <li><code>url</code>: Adresse oder Pfad, zu dem die Nachricht führt, siehe
           <b>Klick-URL</b></li>
         <li><code>icon</code>, <code>image</code>: Adressen eines kleinen und eines großen
           Bildes</li>

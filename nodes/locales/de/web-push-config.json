@@ -19,7 +19,7 @@
       "keys": "Die Schlüssel einmal erzeugen und dann übernehmen (deploy). Angemeldete Geräte sind an dieses Schlüsselpaar gebunden, deshalb beim Wiederherstellen oder Umziehen von Node-RED beibehalten.",
       "maxSubscriptions": "Sind so viele Geräte angemeldet, werden neue abgewiesen. Gesperrte Geräte zählen mit.",
       "historySize": "Wie viele seiner letzten Nachrichten die Anmeldeseite einem Gerät zeigt, höchstens 100. Ihre Texte stehen dafür in einer Datei von Node-RED. 0: keine Liste, und nichts wird aufbewahrt.",
-      "clickUrl": "Wird beim Antippen einer Benachrichtigung geöffnet, wenn der Send-Node keine Klick-URL nennt. Ein Pfad wie <code>/dashboard</code> genügt. Leer: die Anmeldeseite.",
+      "clickUrl": "Wohin eine Nachricht führt, wenn der Send-Node keine Klick-URL nennt. Eine Benachrichtigung öffnet zuerst die Liste der Nachrichten, ohne Verlauf direkt dieses Ziel. Ein Pfad wie <code>/dashboard</code> genügt.",
       "pushServices": "Nur für einen eigenen Push-Dienst: dessen Rechnername, mehrere durch Kommas getrennt. Die Push-Dienste der bekannten Browser sind immer erlaubt, alle anderen Rechner bleiben gesperrt.",
       "devices": "Was in dieser Liste geschieht, gilt sofort, ohne Übernahme (deploy), auch wenn dieser Dialog abgebrochen wird."
     },

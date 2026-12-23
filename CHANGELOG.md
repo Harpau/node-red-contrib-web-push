@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.13.1 (2026-12-23)
+
+A tap on a notification opens the list of messages first, and the app shows
+the page of a message without the bars of a browser. 0.13.0 was a test version
+that was never published.
+
+### Added
+
+- In the app on the home screen, the click URL of a message opens inside the
+  app when it is a page on the same server as the subscription page. A narrow
+  line above it leads **Back** to the messages; the back gesture or key does the
+  same. **Open in browser** at the right of that line opens the page on its own.
+  Addresses of other servers open as before, and so does a page that does not
+  let itself be shown inside another one (`X-Frame-Options: DENY`). In a browser
+  tab nothing changes.
+
+### Changed
+
+- A tap on a notification leads to the list of messages, and a tap on the
+  message there leads to its click URL. Until now the notification opened the
+  click URL itself. So every message that was tapped counts as read, too. With
+  **History** at `0` there is no list, and a tap opens the click URL at once, as
+  before.
+
+### Updating
+
+- The page has to be reachable for a tap on a notification, not only while a
+  device subscribes. Where it is not, set **History** to `0`: a tap then opens
+  the click URL directly.
+- An app that is on the home screen already does not have to be added again.
+
 ## 0.12.0 (2026-12-23)
 
 The icon of the app shows how many messages are unread, and single messages

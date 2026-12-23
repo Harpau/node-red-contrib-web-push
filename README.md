@@ -161,12 +161,15 @@ Shared configuration node:
   (default 20). The subscription page shows them to the device, see
   [Message list](#message-list). With `0` the page has no list, and the
   messages kept so far are deleted with the deploy.
-- **Click URL** (optional): where a tap on a notification leads when neither
+- **Click URL** (optional): where a message leads when neither
   `msg.payload.url` nor the send node names a target. An address, or a path
   such as `/dashboard`. A path belongs to the host name under which the device
   opened the subscription page, so one setting fits every device. It is used
-  as it stands: `httpNodeRoot` is not put in front of it. With an empty field
-  a tap opens the subscription page.
+  as it stands: `httpNodeRoot` is not put in front of it. A tap on the
+  notification opens the [message list](#message-list) first, and a tap on the
+  message there leads to the click URL. Without a list (**History** `0`) the
+  notification opens the click URL directly, or the subscription page if there
+  is none.
 - **Push services** (optional): push services that are allowed next to the
   ones [listed above](#how-delivery-works), as host names separated by commas.
   Only needed for a push service of your own, for example a self-hosted
@@ -331,8 +334,18 @@ A notification is easily gone from the screen before it was read. So the page
 shows a subscribed device its last messages as soon as it is opened, for
 example from the home screen, and what the device can set is folded away below
 them under **Settings**. Messages that came since the device last looked stand
-at the top and are marked. A tap on a message opens its click URL. While the
-page is open, it asks for new messages every 15 seconds.
+at the top and are marked. While the page is open, it asks for new messages
+every 15 seconds.
+
+A tap on a notification opens this list, and a tap on a message in the list
+opens its click URL. In the app on the home screen, a page on the same server as
+the subscription page, such as `/dashboard`, then opens inside the app, without
+the bars of a browser. The line above it leads back to the messages, and so does
+the back gesture or key of the device. **Open in browser** in that line opens the
+page on its own. An address on another server always opens on its own, and so
+does a page that does not let itself be shown inside another one: with the header
+`X-Frame-Options: DENY`, or a `Content-Security-Policy` whose `frame-ancestors`
+leave out the own server.
 
 - The list holds what the push service of the device has accepted, test
   notifications included, whether the device showed it or not. A message that
@@ -348,12 +361,11 @@ page is open, it asks for new messages every 15 seconds.
   keep it, and a notification that is still on the screen of the device stays
   there.
 - The icon of the app shows how many messages are unread, on iPhone and iPad
-  also while the app is closed. All messages are read once the list was open: a
-  tap on a notification that leads elsewhere does not count. Chrome and Edge
-  show the number at the icon of an installed app on Windows and macOS. Android
-  has no number for web apps and marks the icon itself while a notification is
-  open. A flow can set a number of its own with `badge`, which the list then
-  leaves alone.
+  also while the app is closed. All messages are read once the list was open.
+  Chrome and Edge show the number at the icon of an installed app on Windows and
+  macOS. Android has no number for web apps and marks the icon itself while a
+  notification is open. A flow can set a number of its own with `badge`, which
+  the list then leaves alone.
 - A device that is removed, unsubscribes or renews its subscription starts
   with an empty list.
 - **History** in the config node sets how many messages there are; `0`
@@ -524,15 +536,17 @@ the field chooses the kind:
 | `$` (environment variable) | `PUSH_ICON` | The variable `PUSH_ICON` of the flow, the group, the subflow or the system |
 
 A place that holds nothing counts as an empty field: the notification has no
-icon, a tap follows the **Click URL** of the config node, and without a title
+icon, the **Click URL** of the config node applies, and without a title
 nothing is sent (`notification title is missing`). A node from a flow of an
 older version holds texts, as before.
 
 A click URL is an address or, wherever it comes from, a path such as
 `/dashboard`. A path belongs to the host name under which the device opened
-the subscription page. Without a click URL in the message, in the node and in
-the config node, a tap opens the subscription page. The addresses of pictures
-have to be absolute.
+the subscription page. A tap on the notification opens the
+[message list](#message-list), where the message leads to its click URL. Without
+a list it opens the click URL directly, and without a click URL in the message,
+in the node and in the config node the subscription page. The addresses of
+pictures have to be absolute.
 
 Not every device shows everything. Chrome, Edge and Firefox show title, text
 and `icon`; Chrome and Edge show `image` as well. iPhone, iPad and Safari on
@@ -754,10 +768,11 @@ from the internet.
   for the iOS home screen in itself. Test such a login with an iPhone home
   screen app before you rely on it.
 - The page only has to be reachable while a device subscribes or looks at its
-  messages. Sending does not need it: Node-RED connects to the push services,
-  never the other way round. A tap on a notification opens its click URL, so
-  that URL has to be reachable for the device. A path such as `/dashboard`
-  leads to the host name of the page: publish that path only behind a login.
+  messages, which is also where a tap on a notification leads. Sending does not
+  need it: Node-RED connects to the push services, never the other way round. A
+  message leads to its click URL, so that URL has to be reachable for the device
+  as well. A path such as `/dashboard` leads to the host name of the page:
+  publish that path only behind a login.
 - Watch the output of the subscribe node and the device list of the config
   node. A device you do not know means that somebody else registered. Remove
   or block it there, and change the registration code: blocking stops one
@@ -799,9 +814,10 @@ plain HTTP when a reverse proxy or a tunnel in front of it provides HTTPS.
   services and never comes in from outside, so the rule can be switched off
   once all devices are subscribed. A device needs the page again to subscribe
   anew, for example after new VAPID keys. And a tap on a notification opens
-  the page unless **Click URL** or `msg.payload.url` names another target
-  that the device can reach. A path such as `/dashboard` needs a rule of its
-  own, next to the one for the page.
+  the page with the list of messages. To do without it, set **History** to `0`
+  and name a target that the device can reach in **Click URL** or
+  `msg.payload.url`: a tap then opens that target directly. A path such as
+  `/dashboard` needs a rule of its own, next to the one for the page.
 
 nginx, with the page as the only published path:
 

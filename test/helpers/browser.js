@@ -226,8 +226,24 @@ function pushStandIn(subscriptions) {
   };
 }
 
-/** Hands a message to the service worker of the page, as the browser does when the push service delivers one. */
+/**
+ * Hands a message to the service worker of the page, as the browser does when
+ * the push service delivers one, and waits until its notification is shown.
+ * Without the wait, a test that asks for the notifications in that moment
+ * makes Chromium forget the new one now and then.
+ */
 async function deliverPushMessage(page, message) {
+  const [worker] = page.context().serviceWorkers();
+  await worker.evaluate(() => {
+    const { registration } = self;
+    self.notificationShown = new Promise((resolve) => {
+      registration.showNotification = async (...options) => {
+        delete registration.showNotification;
+        await registration.showNotification(...options);
+        resolve();
+      };
+    });
+  });
   const session = await page.context().newCDPSession(page);
   try {
     const registered = new Promise((resolve) => {
@@ -245,6 +261,7 @@ async function deliverPushMessage(page, message) {
       registrationId: await registered,
       data: JSON.stringify(message),
     });
+    await worker.evaluate(() => self.notificationShown);
   } finally {
     await session.detach();
   }

@@ -9,11 +9,20 @@ const { createSubscription } = require("./fixtures");
 // with stand-ins for the few browser objects it uses. This is no browser:
 // it checks what the script shows and sends, not how the page looks.
 
+/** Listeners by the type of their event, in the order they were added. */
+function createListeners() {
+  const byType = new Map();
+  return {
+    add: (type, listener) => byType.set(type, [...(byType.get(type) || []), listener]),
+    call: (type, event) => Promise.all((byType.get(type) || []).map((listener) => listener(event))),
+  };
+}
+
 /** How wide every element is, in pixels. Only the messages in the list are asked for it. */
 const CARD_WIDTH = 340;
 
 function createElement(hidden = false, gesture = {}) {
-  const listeners = new Map();
+  const listeners = createListeners();
   // What a handler started without waiting for it, such as a click from the keyboard.
   const settle = () => new Promise((resolve) => setImmediate(resolve));
   return {
@@ -35,27 +44,29 @@ function createElement(hidden = false, gesture = {}) {
     },
     append(...children) {
       this.children.push(...children);
+      children.forEach((child) => { child.parent = this; });
+    },
+    remove() {
+      this.parent.children = this.parent.children.filter((child) => child !== this);
     },
     replaceChildren(...children) {
       this.children = children;
     },
-    addEventListener(type, listener) {
-      listeners.set(type, listener);
-    },
-    focus() {
-      this.focused = true;
+    addEventListener: listeners.add,
+    focus(options) {
+      this.focused = options ?? true;
     },
     /** Whether it reacts to this kind of event is up to the element. Returns the event. */
     dispatch(type, details = {}) {
       const event = { type, target: this, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...details };
-      listeners.get(type)?.(event);
+      listeners.call(type, event);
       return event;
     },
     /** Triggers the click handler and waits until it has finished. */
     async click() {
       gesture.active = true;
       try {
-        await listeners.get("click")();
+        await listeners.call("click");
       } finally {
         gesture.active = false;
       }
@@ -63,15 +74,15 @@ function createElement(hidden = false, gesture = {}) {
     /** Puts a text into the field the way typing does, with its input event. */
     async type(text) {
       this.value = text;
-      await listeners.get("input")?.({ type: "input" });
+      await listeners.call("input", { type: "input" });
     },
     /** The keyboard moves on to another element. */
     async blur() {
-      await listeners.get("blur")?.({ type: "blur" });
+      await listeners.call("blur", { type: "blur" });
     },
     /** Presses a key in the field. */
     async press(key) {
-      await listeners.get("keydown")?.({ type: "keydown", key });
+      await listeners.call("keydown", { type: "keydown", key });
       await settle();
     },
   };
@@ -120,6 +131,27 @@ function createStorage() {
   };
 }
 
+/**
+ * The history of the window: how many steps it has and at which it is. Going
+ * to another one takes a moment, as in a browser, and then tells the page.
+ */
+function createHistory(windowListeners) {
+  return {
+    length: 1,
+    at: 0,
+    pushState() {
+      this.at += 1;
+      this.length = this.at + 1;
+    },
+    async go(steps) {
+      await new Promise((resolve) => setImmediate(resolve));
+      this.at += steps;
+      await windowListeners.call("popstate", {});
+    },
+    back() { this.go(-1); },
+  };
+}
+
 function jsonResponse(status, body) {
   return { ok: status >= 200 && status < 300, status, json: async () => body };
 }
@@ -130,6 +162,8 @@ function jsonResponse(status, body) {
  * earlier visit left behind; `null` stands for a browser without storage.
  * With `subscribeNeedsTap` the browser only subscribes during a click.
  * `navigator` is what the browser says about itself and its device.
+ * A tap on the page of a message, `navigator.standalone` given, shows it in a
+ * frame: `viewer()` tells about it.
  * No time passes on its own: `tick()` is one turn of the timer of the page,
  * and `comeBack()` opens the page again after it was in the background.
  */
@@ -146,16 +180,20 @@ async function openPage({
   const gesture = { active: false };
   const elements = parseElements(renderIndexHtml(page), gesture);
   const timers = [];
-  const documentListeners = new Map();
+  const documentListeners = createListeners();
+  const windowListeners = createListeners();
+  const workerListeners = createListeners();
+  const history = createHistory(windowListeners);
   const document = {
+    body: createElement(),
     documentElement: { lang: page.language },
     visibilityState: "visible",
     getElementById: (id) => elements.get(id) || null,
     createElement: (tag) => Object.assign(createElement(), { tag }),
-    addEventListener: (type, listener) => documentListeners.set(type, listener),
+    addEventListener: documentListeners.add,
   };
   const settle = () => new Promise((resolve) => setImmediate(resolve));
-  const state = { subscription: null, requests: [], permissionRequests: 0, subscribeCalls: 0, unsubscribed: [] };
+  const state = { subscription: null, requests: [], permissionRequests: 0, subscribeCalls: 0, unsubscribed: [], left: [] };
   const hold = (browserSubscription) => {
     browserSubscription.unsubscribe = async () => {
       state.subscription = null;
@@ -196,12 +234,23 @@ async function openPage({
     URL,
     document,
     setInterval: (callback, ms) => timers.push({ callback, ms }),
-    location: { href: "https://nodered.example/push/", pathname: "/push/" },
+    history,
+    location: {
+      href: "https://nodered.example/push/",
+      origin: "https://nodered.example",
+      pathname: "/push/",
+      replace: (address) => { state.left.push(address); },
+    },
+    getComputedStyle: (element) => ({ colorScheme: element.colorScheme }),
     navigator: {
       userAgent: "test",
       platform: "test",
       maxTouchPoints: 0,
-      serviceWorker: { register: async () => registration, ready: Promise.resolve(registration) },
+      serviceWorker: {
+        register: async () => registration,
+        ready: Promise.resolve(registration),
+        addEventListener: workerListeners.add,
+      },
       ...navigator,
     },
     Notification,
@@ -221,6 +270,7 @@ async function openPage({
     PushManager: function PushManager() {},
     Notification,
     matchMedia: () => ({ matches: false }),
+    addEventListener: windowListeners.add,
   };
 
   vm.runInNewContext(APP_JS, sandbox);
@@ -230,7 +280,7 @@ async function openPage({
   const element = (id) => elements.get(id);
   const changeVisibility = (visibilityState) => {
     document.visibilityState = visibilityState;
-    documentListeners.get("visibilitychange")();
+    documentListeners.call("visibilitychange");
     return settle();
   };
   return {
@@ -269,7 +319,7 @@ async function openPage({
       return { button, card, failed: card.children[1] };
     },
     /** A finger comes down on an element, or on the page itself. */
-    touch: (target = document) => documentListeners.get("pointerdown")({ target }),
+    touch: (target = document) => documentListeners.call("pointerdown", { target }),
     /**
      * A finger on a message: it comes down in the middle of the card, goes to
      * each of the points `[x, y]`, counted from there, and is lifted. With
@@ -280,7 +330,7 @@ async function openPage({
       let at = { clientX: 170, clientY: 300 };
       const details = () => ({ ...at, pointerType, pointerId, isPrimary });
       card.dispatch("pointerdown", details());
-      documentListeners.get("pointerdown")({ target: card });
+      documentListeners.call("pointerdown", { target: card });
       const go = (x, y = 0) => {
         at = { clientX: 170 + x, clientY: 300 + y };
         card.dispatch("pointermove", details());
@@ -292,10 +342,27 @@ async function openPage({
       points.forEach((point) => go(...point));
       return { go, lift, done: end ? lift(end) : settle() };
     },
-    /** A tap on a message, with the click that follows it. Says whether the link of the message was opened. */
+    /** A tap on a message, with the click that follows it. Says whether the browser followed the link of the message. */
     async tap(card, options) {
       await this.finger(card, [], options).done;
-      return !card.dispatch("click", { detail: 1 }).defaultPrevented;
+      return !card.dispatch("click", { detail: 1, target: card.children[0], ...options }).defaultPrevented;
+    },
+    history,
+    /** The app is told by its service worker that a notification was tapped. */
+    async notificationTapped() {
+      workerListeners.call("message", { data: "show-messages" });
+      await settle();
+      await settle();
+    },
+    /** The frame with the page of a message, or null while the list is shown. */
+    viewer() {
+      const viewer = element("viewer");
+      const frames = viewer.children.filter((child) => child.tag === "iframe");
+      const isOpen = frames.length === 1 && !viewer.hidden && document.body.className === "viewing";
+      if (!isOpen && (frames.length > 0 || !viewer.hidden || document.body.className)) {
+        throw new Error("the frame is neither open nor closed");
+      }
+      return isOpen ? frames[0] : null;
     },
     /** What surrounds the list: its note, the sentence about the page, and the settings with their heading. */
     frame: () => ({
